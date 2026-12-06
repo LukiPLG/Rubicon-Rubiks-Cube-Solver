@@ -12,9 +12,9 @@
 
 // Informacje o czasach są na stronie 7 w dokumentacji sterownika DM556
 // Stabilne wartości początkowe to: 400 5 1500 400 15
-#define STEPS 200          // Ilość kroków potrzebnych do wykonania pełnego obrotu; wartość ustawiana fizycznie na sterowniku
+#define STEPS 400          // Ilość kroków potrzebnych do wykonania pełnego obrotu; wartość ustawiana fizycznie na sterowniku
 #define PULSE_US 5         // Szerokość impulsu - min. 2.5µs
-#define START_DELAY 600    // µs przerwy między krokami podczas startu
+#define START_DELAY 500    // µs przerwy między krokami podczas startu
 #define MIN_DELAY 350      // µs przerwy przy pełnej prędkości
 #define RAMP_STEPS 15      // Ile kroków trwa rozpędzanie / hamowanie
 
