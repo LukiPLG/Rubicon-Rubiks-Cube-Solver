@@ -1,6 +1,6 @@
 # Konfiguracja środowiska Arduino CLI
 
-Instrukcja instalacji i konfiguracji Arduino CLI na Raspberry Pi oraz kompilowania i wgrywania programów na płytki Arduino Uno i ESP32 XIAO ESP32S3.
+Instrukcja instalacji i konfiguracji Arduino CLI na Raspberry Pi oraz kompilowania i wgrywania programów na płytki Arduino Uno i ESP32 XIAO ESP32.
 
 ## 1. Instalacja Arduino CLI
 
