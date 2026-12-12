@@ -1,0 +1,57 @@
+classDiagram
+direction LR
+namespace Arduino {
+  class UartReceiver {
+    +poll()
+    +readBoundedLine() bytes
+    +send(reply)
+  }
+  class FrameCodec {
+    +verifyCRC(frame) bool
+    +parse(frame) Message
+    +encode(reply) bytes
+  }
+  class CommandInterpreter {
+    +validate(message) ValidationResult
+    +dispatch(command)
+  }
+  class ExecutionState {
+    +sessionId
+    +lastSequence
+    +lastPayload
+    +lastResult
+  }
+  class MotorController {
+    +execute(singleOrPair) CommandResult
+    +isOpposite(a, b) bool
+  }
+  class MotorDriver {
+    <<existing struct>>
+    +uint8 pulsePin
+    +uint8 directionPin
+    +bool reverseDirection
+  }
+  class MotorDriverFunctions {
+    <<existing free functions>>
+    +beginMotor(driver)
+    +moveMotor(driver, angle) bool
+    +moveMotorPair(a, angleA, b, angleB) bool
+  }
+}
+namespace ESP32 {
+  class CameraServer {
+    +getCapture(requestId) HttpResponse
+  }
+  class CameraDriver {
+    +captureJpeg() JpegBuffer
+    +release(buffer)
+  }
+}
+UartReceiver --> FrameCodec : uses
+UartReceiver --> CommandInterpreter : delivers valid messages
+CommandInterpreter *-- ExecutionState
+CommandInterpreter --> MotorController : uses
+MotorController "1" o-- "6" MotorDriver
+MotorController --> MotorDriverFunctions : uses
+MotorDriverFunctions --> MotorDriver : takes configuration
+CameraServer --> CameraDriver : uses

@@ -1,0 +1,742 @@
+{
+  "qualification": "SIMULATION_ONLY; no clearance or feedback validation",
+  "logical_face_order": "URFDLB",
+  "target": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "reachable_corrections": 2048,
+  "total_offset_vectors": 4096,
+  "criterion": "sum(target-current) is even, modulo quarter turns",
+  "macros": [
+    {
+      "name": "U_half",
+      "moves": [
+        "R",
+        "L",
+        "U2",
+        "R'",
+        "L'",
+        "U",
+        "R",
+        "L",
+        "U2",
+        "R'",
+        "L'",
+        "U"
+      ],
+      "delta_URFDLB": [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "R_half",
+      "moves": [
+        "U",
+        "D",
+        "R2",
+        "U'",
+        "D'",
+        "R",
+        "U",
+        "D",
+        "R2",
+        "U'",
+        "D'",
+        "R"
+      ],
+      "delta_URFDLB": [
+        0,
+        2,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "F_half",
+      "moves": [
+        "R",
+        "L",
+        "F2",
+        "R'",
+        "L'",
+        "F",
+        "R",
+        "L",
+        "F2",
+        "R'",
+        "L'",
+        "F"
+      ],
+      "delta_URFDLB": [
+        0,
+        0,
+        2,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "D_half",
+      "moves": [
+        "R",
+        "L",
+        "D2",
+        "R'",
+        "L'",
+        "D",
+        "R",
+        "L",
+        "D2",
+        "R'",
+        "L'",
+        "D"
+      ],
+      "delta_URFDLB": [
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "L_half",
+      "moves": [
+        "U",
+        "D",
+        "L2",
+        "U'",
+        "D'",
+        "L",
+        "U",
+        "D",
+        "L2",
+        "U'",
+        "D'",
+        "L"
+      ],
+      "delta_URFDLB": [
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "name": "B_half",
+      "moves": [
+        "R",
+        "L",
+        "B2",
+        "R'",
+        "L'",
+        "B",
+        "R",
+        "L",
+        "B2",
+        "R'",
+        "L'",
+        "B"
+      ],
+      "delta_URFDLB": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        2
+      ]
+    },
+    {
+      "name": "UR_quarter_pair",
+      "moves": [
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2",
+        "U",
+        "R",
+        "F2"
+      ],
+      "delta_URFDLB": [
+        1,
+        1,
+        2,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "UR_quarter_pair_inverse",
+      "moves": [
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'"
+      ],
+      "delta_URFDLB": [
+        3,
+        3,
+        2,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "UF_quarter_pair",
+      "moves": [
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2",
+        "U",
+        "F",
+        "L2"
+      ],
+      "delta_URFDLB": [
+        1,
+        0,
+        1,
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "name": "UF_quarter_pair_inverse",
+      "moves": [
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'",
+        "L2",
+        "F'",
+        "U'"
+      ],
+      "delta_URFDLB": [
+        3,
+        0,
+        3,
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "name": "UL_quarter_pair",
+      "moves": [
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2",
+        "U",
+        "L",
+        "B2"
+      ],
+      "delta_URFDLB": [
+        1,
+        0,
+        0,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "UL_quarter_pair_inverse",
+      "moves": [
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'",
+        "B2",
+        "L'",
+        "U'"
+      ],
+      "delta_URFDLB": [
+        3,
+        0,
+        0,
+        0,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "UB_quarter_pair",
+      "moves": [
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2",
+        "U",
+        "B",
+        "R2"
+      ],
+      "delta_URFDLB": [
+        1,
+        2,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "UB_quarter_pair_inverse",
+      "moves": [
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'",
+        "R2",
+        "B'",
+        "U'"
+      ],
+      "delta_URFDLB": [
+        3,
+        2,
+        0,
+        0,
+        0,
+        3
+      ]
+    },
+    {
+      "name": "DR_quarter_pair",
+      "moves": [
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2",
+        "D",
+        "R",
+        "B2"
+      ],
+      "delta_URFDLB": [
+        0,
+        1,
+        0,
+        1,
+        0,
+        2
+      ]
+    },
+    {
+      "name": "DR_quarter_pair_inverse",
+      "moves": [
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'",
+        "B2",
+        "R'",
+        "D'"
+      ],
+      "delta_URFDLB": [
+        0,
+        3,
+        0,
+        3,
+        0,
+        2
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "current_URFDLB": [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "status": "REACHABLE",
+      "commands": 12,
+      "moves": [
+        "R",
+        "L",
+        "U2",
+        "R'",
+        "L'",
+        "U",
+        "R",
+        "L",
+        "U2",
+        "R'",
+        "L'",
+        "U"
+      ]
+    },
+    {
+      "current_URFDLB": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "status": "REACHABLE",
+      "commands": 39,
+      "moves": [
+        "R",
+        "L",
+        "F2",
+        "R'",
+        "L'",
+        "F",
+        "R",
+        "L",
+        "F2",
+        "R'",
+        "L'",
+        "F",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'",
+        "F2",
+        "R'",
+        "U'"
+      ]
+    },
+    {
+      "current_URFDLB": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "status": "UNREACHABLE",
+      "reason": "Odd correction parity: cannot preserve all stickers and reach these shaft angles"
+    }
+  ],
+  "hand_scramble_counterexample": {
+    "inserted_cube": "Solved cube with a U turn applied before insertion",
+    "initial_gripper_offsets": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "ordinary_solution": [
+      "U'"
+    ],
+    "resulting_gripper_offsets": [
+      3,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "all_up_sticker_preserving_correction": "UNREACHABLE"
+  },
+  "alternative_release": {
+    "allowed_targets": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ]
+    ],
+    "reachable_from_offset_vectors": 4096,
+    "mechanical_release_validity": "NOT ESTABLISHED; these targets are mathematical examples"
+  },
+  "actual_release_policy": {
+    "constrained_faces": {
+      "R": [
+        0
+      ],
+      "F": [
+        0
+      ],
+      "L": [
+        0
+      ],
+      "B": [
+        0
+      ]
+    },
+    "unconstrained_faces": {
+      "U": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "D": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "allowed_full_pose_count": 16,
+    "distinct_side_offset_cases_verified": 256,
+    "full_offset_cases_verified": 4096,
+    "all_stickers_restored": true,
+    "U_D_registration_required_for_release_planning": false,
+    "max_commands_in_selected_macro_library": 108,
+    "mechanical_trajectory_qualification": "NOT PERFORMED"
+  }
+}

@@ -1,0 +1,113 @@
+classDiagram
+direction TB
+class RobotApplication {
+  +scan() CubeState
+  +solve()
+  +scramble(seed, length)
+  +alignForRelease()
+}
+class CubeReadout {
+  +scan(configuration) CubeState
+  +restoreCompletedPrefix()
+}
+class OfflineScanGenerator {
+  <<offline tool>>
+  +generate(viewMap) ScanConfiguration
+  +verifyCoverageAndRestoration()
+}
+class ScanConfiguration {
+  +logicalSteps
+  +captureSampleRoutes
+  +restoreMoves
+  +logicalViewContractId
+}
+class ScanAssembler {
+  +labels[54]
+  +merge(observation, configuredRoutes)
+}
+class CameraModule {
+  +capture(context) ImageFrame
+  +interpret(frame) FaceObservation
+}
+class CameraViewMap {
+  +sampleToLogicalFacelet
+  +faceLocalOrientation
+}
+class EspCameraClient {
+  +getCapture(requestId) ImageFrame
+}
+class FaceInterpreter {
+  +classify(frame, cameraCalibration) FaceObservation
+}
+class CubeValidator {
+  +validate(state) ValidationResult
+}
+class RubiksSolver {
+  +generateSolution(state) MoveSequence
+}
+class KociembaAdapter {
+  +solve(facelets54) MoveSequence
+}
+class Scrambler {
+  +generate(seed, length) MoveSequence
+}
+class SideRotationPlanner {
+  +compileLogical(sequence) LogicalPlan
+}
+class AlgorithmExecutor {
+  +execute(logicalPlan)
+}
+class GripperAlignmentPlanner {
+  +plan(logicalOffsets, allowedTargets) MoveSequence
+}
+class LogicalFaceOffsets {
+  +quarterTurnsByFace[6]
+  +known
+}
+class RobotState {
+  +predictedCube : CubeState
+  +completedLogicalMoves
+  +trust
+}
+class CommandTransmitter {
+  +execute(logicalCommand) LogicalResult
+  +queryStatus(commandId) LogicalResult
+}
+class MotorBinding {
+  +faceToMotor
+  +apiAngleSigns
+  +physicalProfileId
+}
+class UartTransport {
+  +write(frame)
+  +readFrame(timeout) bytes
+}
+class FrameCodec {
+  +encode(message) bytes
+  +decode(frame) Message
+}
+RobotApplication --> CubeReadout
+RobotApplication --> RubiksSolver
+RobotApplication --> Scrambler
+RobotApplication --> SideRotationPlanner
+RobotApplication --> AlgorithmExecutor
+RobotApplication --> GripperAlignmentPlanner
+GripperAlignmentPlanner --> LogicalFaceOffsets
+AlgorithmExecutor *-- LogicalFaceOffsets
+OfflineScanGenerator ..> ScanConfiguration : produces offline
+OfflineScanGenerator --> CameraViewMap
+CubeReadout --> ScanConfiguration : loads fixed listing
+CubeReadout *-- ScanAssembler
+CubeReadout --> CameraModule
+CubeReadout --> AlgorithmExecutor
+CubeReadout --> CubeValidator
+CameraModule *-- EspCameraClient
+CameraModule *-- FaceInterpreter
+CameraModule --> CameraViewMap
+RubiksSolver --> CubeValidator
+RubiksSolver --> KociembaAdapter
+AlgorithmExecutor *-- RobotState
+AlgorithmExecutor --> CommandTransmitter : logical commands only
+CommandTransmitter *-- MotorBinding : injected only here
+CommandTransmitter *-- UartTransport
+CommandTransmitter --> FrameCodec

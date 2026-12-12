@@ -1,0 +1,37 @@
+flowchart TB
+  subgraph Offline[Before deployment]
+    View[Logical camera view map]
+    Generator[Scan generator and coverage verification]
+    Fixed[Fixed logical scan configuration]
+    View --> Generator
+    Generator --> Fixed
+  end
+  subgraph Pi[Raspberry Pi runtime]
+    Load[Scan configuration loader]
+    Exec[AlgorithmExecutor and logical CubeState]
+    Camera[CameraModule and FaceInterpreter]
+    Assemble[ScanAssembler and CubeValidator]
+    Solver[KociembaAdapter]
+    Tx[CommandTransmitter and private motion adapter]
+    Binding[Injected MotorBinding]
+    Fixed --> Load
+    Load --> Exec
+    Load --> Assemble
+    View --> Camera
+    Exec -->|logical face commands| Tx
+    Binding --> Tx
+    Exec -->|settled capture boundary| Camera
+    Camera -->|named sample colors| Assemble
+    Assemble -->|validated restored logical cube| Solver
+    Solver -->|logical moves| Exec
+  end
+  subgraph Arduino
+    Protocol[Protocol and duplicate suppression]
+    Motor[MotorController and local motion profile]
+    Protocol --> Motor
+  end
+  subgraph ESP32
+    Server[CameraServer and verified fresh acquisition]
+  end
+  Tx <-->|physical wire commands and completion| Protocol
+  Camera <-->|HTTP image and camera profile identity| Server

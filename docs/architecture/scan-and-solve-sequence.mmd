@@ -1,0 +1,32 @@
+sequenceDiagram
+participant App as RobotApplication
+participant Scan as CubeReadout + ScanAssembler
+participant Cam as CameraModule
+participant ESP as ESP32 CameraServer
+participant Exec as Executor + UART client
+participant MCU as Arduino
+participant Solver as KociembaAdapter
+App->>Scan: load and execute fixed scan configuration
+loop Each configured capture step
+  Scan->>Exec: execute prescribed logical moves
+  Exec->>MCU: MOVE or PAIR with session, sequence, CRC
+  MCU-->>Exec: ACK
+  Note over MCU: Send motor pulses
+  MCU-->>Exec: DONE
+  Exec-->>Scan: confirmed logical moves
+  Note over Scan: Record completed logical prefix, then settle
+  Scan->>Cam: capture(scan step, revision)
+  Cam->>ESP: GET /capture?request_id=...
+  ESP-->>Cam: fresh JPEG + correlation headers
+  Cam-->>Scan: classified visible sticker samples
+  Note over Scan: Merge using precomputed sample-to-initial routes
+end
+Scan->>Exec: inverse of completed scan moves
+Exec->>MCU: restore commands, each awaiting DONE
+MCU-->>Exec: completion replies
+Exec-->>Scan: restoration complete
+Scan-->>App: validated starting CubeState + configured centers
+App->>Solver: solve(canonical 54-facelet state)
+Solver-->>App: logical MoveSequence
+App->>Exec: execute logical solution moves
+Note over Exec: Update predicted cube after each DONE

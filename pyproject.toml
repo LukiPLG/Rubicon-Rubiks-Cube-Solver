@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rubiks-cube-core"
+version = "0.1.0"
+description = "Hardware-independent cube model and logical planners for the six-motor robot"
+requires-python = ">=3.9"
+
+[project.optional-dependencies]
+solver = ["kociemba==1.2.1"]
+test = ["pytest>=8,<9"]
+
+[tool.setuptools.packages.find]
+include = ["RPI*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["solver: integration with the optional real Kociemba backend"]
