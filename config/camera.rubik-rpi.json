@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "id": "rubik-rpi-esp32-usb-2026-12-12",
+  "status": "UNCOMMISSIONED",
+  "source": "Camera observed as /dev/ttyACM0 on Rubicon on 2026-12-12; device identity 30:30:F9:34:5E:9C",
+  "port": "/dev/ttyACM0"
+}
