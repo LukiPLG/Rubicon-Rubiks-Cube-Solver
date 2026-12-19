@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "rubik-rpi-operator-mapping-2026-12-12-uncommissioned",
+  "status": "UNCOMMISSIONED",
+  "source": "Operator-provided motor-to-face assignments in chat on 2026-12-12; not independently verified",
+  "cube_convention": "URFDLB-v1",
+  "faces": {
+    "U": {"motor": 6, "clockwise_sign": null},
+    "R": {"motor": 1, "clockwise_sign": null},
+    "F": {"motor": 3, "clockwise_sign": null},
+    "D": {"motor": 4, "clockwise_sign": null},
+    "L": {"motor": 5, "clockwise_sign": null},
+    "B": {"motor": 2, "clockwise_sign": null}
+  }
+}

@@ -11,6 +11,7 @@ requires-python = ">=3.9"
 [project.optional-dependencies]
 solver = ["kociemba==1.2.1"]
 test = ["pytest>=8,<9"]
+vision = ["Pillow>=10,<12", "pyserial>=3.5,<4"]
 
 [tool.setuptools.packages.find]
 include = ["RPI*"]

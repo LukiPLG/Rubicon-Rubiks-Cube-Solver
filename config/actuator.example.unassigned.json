@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "UNASSIGNED-NOT-CALIBRATED",
+  "faces": {
+    "U": {"motor": null, "clockwise_sign": null},
+    "R": {"motor": null, "clockwise_sign": null},
+    "F": {"motor": null, "clockwise_sign": null},
+    "D": {"motor": null, "clockwise_sign": null},
+    "L": {"motor": null, "clockwise_sign": null},
+    "B": {"motor": null, "clockwise_sign": null}
+  }
+}
