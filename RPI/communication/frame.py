@@ -1,4 +1,4 @@
-"""Bounded ASCII frames for the experimental Arduino protocol, version 1."""
+"""Bounded ASCII frames for the Arduino protocol, version 1."""
 from binascii import crc_hqx
 
 MAX_FRAME = 96

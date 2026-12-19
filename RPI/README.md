@@ -2,8 +2,9 @@
 
 This package implements the hardware-independent part of the
 [robot architecture](../docs/architecture/README.md). Python 3.9 or newer is
-required. All operations are offline: there is no UART, HTTP, camera acquisition,
-motor binding, pulse generation or physical-state registration here.
+required. The domain, planning and solver modules described here operate offline.
+The communication adapter is described in the [UART interface](../docs/architecture/UART_PROTOCOL.md).
+It does not establish physical-state registration or hardware qualification.
 
 From the repository root:
 

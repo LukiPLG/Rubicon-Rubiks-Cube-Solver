@@ -1,4 +1,4 @@
-"""Experimental stop-and-wait transport; caller owns the bench and port.
+"""Stop-and-wait transport; caller owns the bench and port.
 
 This module does not establish physical validation or automatic recovery.
 """
@@ -18,18 +18,23 @@ class MotionUncertain(ProtocolError):
         self.command = command
 
 
+class TurnNotAccepted(MotionUncertain):
+    """The pulse command completed but physical acceptance was withheld."""
+
+
 class CommandRejected(ProtocolError):
-    def __init__(self, completed, command):
-        super().__init__("device refused command before execution")
+    def __init__(self, completed, command, message="device refused command before execution"):
+        super().__init__(message)
         self.completed = tuple(completed)
         self.command = command
 
 
-class ExperimentalLink:
+class ArduinoLink:
     """One outstanding command; a batch is sent as individual ordered moves."""
-    def __init__(self, port):
+    def __init__(self, port, confirm=None):
         if getattr(port, "timeout", None) is None or getattr(port, "write_timeout", None) is None:
             raise ValueError("finite serial timeouts required")
+        self._confirm = confirm
         self._port = port
         self._session = secrets.token_hex(4).upper()
         self._next = 1
@@ -139,7 +144,7 @@ class ExperimentalLink:
         finally:
             self._lock.release()
 
-    def send_batch(self, commands):
+    def send_batch(self, commands, *, safe=False, accept=None):
         """Return completed pulse commands. Does not establish physical movement.
 
         On lost/invalid replies, partial writes or I/O errors, permanently stop
@@ -148,15 +153,17 @@ class ExperimentalLink:
         if not self._lock.acquire(blocking=False):
             raise ProtocolError("another operation is active")
         try:
-            return self._send_batch(commands)
+            return self._send_batch(commands, safe, accept)
         finally:
             self._lock.release()
 
-    def _send_batch(self, commands):
+    def _send_batch(self, commands, safe, accept):
         if not self._ready or self._poisoned or self._stop_requested.is_set():
             raise ProtocolError("no usable session")
         if not self._motion_enabled:
             raise ProtocolError("device motion is disabled")
+        if safe and not callable(accept):
+            raise ValueError("safe mode requires a post-completion acceptance callback")
         commands = tuple(tuple(item) if isinstance(item, (list, tuple)) else item for item in commands)
         for command in commands:
             if not isinstance(command, (list, tuple)) or len(command) not in (2, 4):
@@ -174,6 +181,8 @@ class ExperimentalLink:
         for command in commands:
             if self._stop_requested.is_set():
                 raise MotionUncertain("stop requested; review required", completed, command)
+            if self._confirm is not None and not self._confirm(command):
+                raise CommandRejected(completed, command, "operator declined command")
             seq = self._next
             # Set before writing so even process interruption cannot leave this
             # live object usable after a possibly delivered movement.
@@ -209,4 +218,16 @@ class ExperimentalLink:
             self._poisoned = self._stop_requested.is_set()
             if self._poisoned:
                 raise MotionUncertain("stop requested; review required", completed, command)
+            if safe:
+                # A completed pulse sequence leaves physical agreement unverified.
+                self._poisoned = True
+                try:
+                    accepted = accept(command)
+                except Exception as exc:
+                    raise TurnNotAccepted("acceptance failed; review required", completed, command) from exc
+                if accepted is not True:
+                    raise TurnNotAccepted("physical turn was not accepted; review required", completed, command)
+                if self._stop_requested.is_set():
+                    raise MotionUncertain("stop requested; review required", completed, command)
+                self._poisoned = False
         return tuple(completed)

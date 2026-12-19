@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 from RPI.communication.frame import decode, encode
+from RPI.communication import transmitter as transmitter_module
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('rotate_face', ROOT / 'tools/rotate-face.py')
@@ -67,9 +68,9 @@ class RotateFaceTest(unittest.TestCase):
             def readline(self, size): return self.queue.pop(0)
             def flush(self): pass
         with tempfile.TemporaryDirectory() as tmp, \
-             mock.patch.object(rotate_face, 'BENCH_LOCK', str(Path(tmp) / 'lock')), \
-             mock.patch.object(rotate_face.Path, 'home', return_value=Path(tmp)), \
-             mock.patch.object(rotate_face.time, 'sleep'), \
+             mock.patch.object(transmitter_module, 'BENCH_LOCK', str(Path(tmp) / 'lock')), \
+             mock.patch.object(transmitter_module.Path, 'home', return_value=Path(tmp)), \
+             mock.patch.object(transmitter_module.time, 'sleep'), \
              mock.patch.dict(sys.modules, {'serial': types.SimpleNamespace(Serial=FakeSerial)}), \
              mock.patch('builtins.input', side_effect=['R 90 L -90', 'quit']):
             rotate_face.main(['--face', 'U', '--angle', '90', '--port', '/dev/fake', '--interactive'])

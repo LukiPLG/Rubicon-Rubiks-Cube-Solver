@@ -9,7 +9,7 @@ import threading
 import unittest
 
 from RPI.communication.frame import decode, encode
-from RPI.communication.link import ExperimentalLink, MotionUncertain, ProtocolError
+from RPI.communication.link import ArduinoLink, MotionUncertain, ProtocolError, TurnNotAccepted
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -107,16 +107,63 @@ class ProtocolIntegration(unittest.TestCase):
     def tearDown(self):
         self.device.close()
 
+    def test_safe_mode_waits_after_each_completed_turn(self):
+        port = Port(self.device)
+        link = ArduinoLink(port)
+        link.open_session()
+        checkpoints = []
+
+        def accept(command):
+            checkpoints.append((command, self.device.moves))
+            return len(checkpoints) == 1
+
+        with self.assertRaises(TurnNotAccepted) as caught:
+            link.send_batch([(1, 90), (2, 90), (3, 90)], safe=True, accept=accept)
+        self.assertEqual(checkpoints, [((1, 90), 1), ((2, 90), 2)])
+        self.assertEqual(caught.exception.completed, ((1, 90), (2, 90)))
+        self.assertEqual(caught.exception.command, (2, 90))
+        with self.assertRaises(ProtocolError):
+            link.send_batch([(3, 90)])
+        self.assertEqual(port.commands, 2)
+
+    def test_safe_mode_requires_acceptance_callback_before_dispatch(self):
+        port = Port(self.device)
+        link = ArduinoLink(port)
+        link.open_session()
+        with self.assertRaises(ValueError):
+            link.send_batch([(1, 90)], safe=True)
+        self.assertEqual(port.commands, 0)
+        self.assertEqual(link.send_batch([(1, 90)], safe=True, accept=lambda command: True), ((1, 90),))
+
+    def test_confirmation_is_required_for_each_command(self):
+        decisions = iter((True, False))
+        prompts = []
+
+        def confirm(command):
+            prompts.append(command)
+            return next(decisions)
+
+        from RPI.communication.link import CommandRejected
+        port = Port(self.device)
+        link = ArduinoLink(port, confirm=confirm)
+        link.open_session()
+        with self.assertRaises(CommandRejected) as caught:
+            link.send_batch([(1, 90), (2, 90), (3, 90)])
+        self.assertEqual(prompts, [(1, 90), (2, 90)])
+        self.assertEqual(caught.exception.completed, ((1, 90),))
+        self.assertEqual(caught.exception.command, (2, 90))
+        self.assertEqual((port.commands, self.device.moves), (1, 1))
+
     def test_batch_and_lost_ack(self):
         port = Port(self.device, drop_ack=1)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         self.assertEqual(link.send_batch([(1, 90), (2, -180)]), ((1, 90), (2, -180)))
         self.assertEqual(self.device.moves, 2)
 
     def test_device_identity_must_match(self):
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         link.verify_identity("TEST_FW", "TEST_PROFILE")
         self.assertEqual(link.send_batch([(1, 90)]), ((1, 90),))
@@ -124,7 +171,7 @@ class ProtocolIntegration(unittest.TestCase):
     def test_one_arm_allows_multiple_commands_in_same_session(self):
         self.device.control("REQUIRE_ARM")
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         self.assertEqual(link.open_session(allow_disabled=True), "DISABLED")
         link.verify_identity("TEST_FW", "TEST_PROFILE")
         link.arm()
@@ -133,7 +180,7 @@ class ProtocolIntegration(unittest.TestCase):
 
     def test_identity_mismatch_blocks_commands(self):
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         with self.assertRaises(ProtocolError):
             link.verify_identity("OTHER_FW", "TEST_PROFILE")
@@ -143,7 +190,7 @@ class ProtocolIntegration(unittest.TestCase):
 
     def test_allowed_coordinated_pair_and_unallowed_pair(self):
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         self.assertEqual(link.send_batch([(1, 90, 5, -90)]), ((1, 90, 5, -90),))
         self.assertEqual(self.device.moves, 1)
@@ -157,7 +204,7 @@ class ProtocolIntegration(unittest.TestCase):
         spec.loader.exec_module(module)
         profile = json.loads((ROOT / "config/actuator.rubik-rpi.json").read_text())
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         result = module.CommandTransmitter(profile).rotate("R", 90, "L", -90,
                                                             controller_factory=lambda: link)
         self.assertEqual(result, ((1, 90, 5, -90),))
@@ -176,7 +223,7 @@ class ProtocolIntegration(unittest.TestCase):
 
     def test_lost_pair_completion_stops_without_replay(self):
         port = Port(self.device, drop_done=1)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         with self.assertRaises(MotionUncertain) as caught:
             link.send_batch([(1, 90, 5, -90), (2, 90)])
@@ -192,7 +239,7 @@ class ProtocolIntegration(unittest.TestCase):
                 endpoint = Endpoint(self.binary)
                 try:
                     port = Port(endpoint, **{fault: 2})
-                    link = ExperimentalLink(port)
+                    link = ArduinoLink(port)
                     link.open_session()
                     with self.assertRaises(MotionUncertain) as caught:
                         link.send_batch([(1, 90), (2, 90), (3, 90)])
@@ -237,7 +284,7 @@ class ProtocolIntegration(unittest.TestCase):
 
     def test_batch_is_validated_before_any_command(self):
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         with self.assertRaises(ValueError):
             link.send_batch([(1, 90), (7, 90)])
@@ -253,7 +300,7 @@ class ProtocolIntegration(unittest.TestCase):
                 return result
 
         port = InterruptingPort(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         with self.assertRaises(KeyboardInterrupt):
             link.send_batch([(1, 90)])
@@ -264,7 +311,7 @@ class ProtocolIntegration(unittest.TestCase):
 
     def test_stop_request_blocks_later_commands(self):
         port = Port(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         link.stop()
         self.assertEqual(port.stops, 1)
@@ -285,7 +332,7 @@ class ProtocolIntegration(unittest.TestCase):
                 return super().readline(limit)
 
         port = BlockingPort(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session()
         errors = []
 
@@ -318,7 +365,7 @@ class ProtocolIntegration(unittest.TestCase):
                 return super().write(wire)
 
         port = DisabledPort(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         self.assertEqual(link.open_session(allow_disabled=True), "DISABLED")
         with self.assertRaises(ProtocolError):
             link.send_batch([(1, 90)])
@@ -337,7 +384,7 @@ class ProtocolIntegration(unittest.TestCase):
                 return super().write(wire)
 
         port = DisabledPort(self.device)
-        link = ExperimentalLink(port)
+        link = ArduinoLink(port)
         link.open_session(allow_disabled=True)
         with self.assertRaises(ProtocolError):
             link.arm()

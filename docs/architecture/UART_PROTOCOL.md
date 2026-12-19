@@ -1,55 +1,117 @@
 # Pi–Arduino motor interface
 
-The receiver uses the motor pins and pulse generation from the historical
-six-motor test. The operator-provided face mapping is R=1, B=2, F=3, D=4,
-L=5 and U=6; it and the direction signs have not been physically verified.
-The last Up test produced an unresolved mismatch, recorded in the
-[run record](../../validation/runs/20261212-up-motor-1/record.md).
+The receiver accepts single motor commands and coordinated opposite-face pairs.
+The operator-provided mapping in [the actuator profile](../../config/actuator.rubik-rpi.json)
+remains uncommissioned. Signed angles are driver angles. Clockwise signs are
+unknown. See the [open motor review](../validation/MOTOR_IDENTIFICATION.md)
+before any hardware action.
 
-Build and flash the receiver on the Pi from a checkout containing this version:
-
-```sh
-./tools/flash-arduino.sh --limit 6
-```
-
-This builds for the Uno and verifies the flash. `--limit` accepts 1–1024. The
-Arduino counts each accepted single or coordinated pair as one command, before
-starting its pulses. A reset or flash clears the counter. Arduino serial-port
-opening commonly resets the Uno, so separate script invocations may each start a
-new allowance. Use one interactive session to send several moves under the same
-limit. The receiver starts without generating motor pulses and initializes a
-motor's pins when it is first commanded. The move limit does not detect binding,
-wrong wiring, movement angle or a missed step.
+## Offline preview
 
 ```sh
-python3 tools/rotate-face.py --face U --angle 90 --interactive
-# At the prompt, for example: R 90 L -90
-# Type quit to exit, or stop to request a software stop.
+python3 tools/rotate-face.py --move U 90 --move R 90 L -90 --preview
 ```
 
-Angles are signed driver angles (`-90`, `90`, or `180`), not established cube
-clockwise directions. `--preview` prints the motor command without opening a
-serial port. The Pi needs `pyserial`; the flash script needs `arduino-builder`
-and `avrdude` using the Debian Arduino paths specified by the script. `--port`
-selects another serial port. A pair is a single coordinated command; only logical
-opposites are accepted. The simultaneous physical motion is unqualified.
+Each `--move` specifies one face and angle, optionally followed by its opposite
+and angle. Commands execute in order. A pair uses one coordinated command.
+The single-move `--face U --angle 90` syntax remains available. The Python
+`CommandTransmitter.send_batch(moves, controller=link)` interface translates
+and validates face commands before dispatch. `ArduinoLink.send_batch` accepts
+motor/angle tuples and returns commands with completed pulse execution.
 
-## Transport
+## Shared connection
 
-Frames are printable ASCII `body*CCCC\n`, where the checksum is uppercase
-CRC-16/CCITT-FALSE. The receiver rejects corrupt, malformed and oversized
-messages. A session has numbered commands; repeated identical commands receive
-the cached outcome and are not executed again within that session. The host
-sends at most one command at a time, accepts completion when an ACK was lost,
-and stops dispatching on an uncertain or missing completion instead of replaying
-it. Reset discards the duplicate cache, so it cannot establish whether an earlier
-command moved. ACK/DONE reports protocol and pulse progress, not physical motion.
+On a commissioned bench, the link owner can be started with an operator terminal.
+Opening the serial port can reset the Uno. Follow the
+[validation workflow](../validation/WORKFLOW.md) and resolve the open review
+before starting it.
 
-The `!` software stop is polled during pulse generation; it is not a qualified
-emergency stop. Its behavior on the actual machine remains unverified. The
-normal script uses exclusive serial access and a cooperative bench lock. The
-existing physical review and operator workflow still apply to agent hardware
-work; software checks do not qualify the robot.
+```sh
+python3 tools/arduino-link.py --socket /path/to/private/link.sock --secure
+```
 
-Run `python3 -m unittest discover -s tests/uart -v` for simulated receiver,
-move-limit, pair, loss, corruption, and software-stop checks.
+Clients use the same socket, including applications using `SocketLink`:
+
+```sh
+python3 tools/rotate-face.py --socket /path/to/private/link.sock --move U 90 --move R 90
+```
+
+Secure mode prompts the owner terminal before each motor command. A refusal
+ends the batch and reports the completed prefix. A missing terminal response
+refuses the command. The owner processes requests serially. Use a private
+directory with restricted permissions and restrict serial-device access to the
+owner account when enforcing this policy across applications. Applications with
+direct device access can open their own connection. Secure mode provides operator
+confirmation and requires the separate physical safety controls described in
+the validation workflow.
+
+## Post-turn safe mode
+
+Use `--safe` to pause after each completed pulse command, including the final
+command. Inspect the actual cube and accept with `y` only after confirming the
+turn. If the turn needs assistance, keep the prompt open while following the
+local operator procedure. Any other response or EOF stops the batch and
+invalidates the link for further dispatch. No automatic recovery is attempted.
+A missing completion also blocks dispatch. Paired moves have one checkpoint
+covering both faces.
+
+```sh
+python3 tools/rotate-face.py --safe --move U 90 --move R 90
+```
+
+For a shared owner, enable `--safe` on the owner to require acceptance for every
+client. A client can also request it for its own batch with `--safe`. The
+prompt appears in the owner's terminal. `--secure` adds confirmation before
+dispatch independently of post-turn acceptance.
+
+```sh
+python3 tools/arduino-link.py --socket /path/to/private/link.sock --safe --secure
+```
+
+Python applications can use the importable transmitter and supply their own
+operator acceptance callback. Return exactly `True` to continue. The callback
+runs after pulse completion while the batch holds the link lock.
+
+```python
+from RPI.communication.transmitter import CommandTransmitter, open_serial
+
+def accept(command):
+    return input(f"Inspect motor command {command}. Accept? [y/N] ").strip().lower() == "y"
+
+# Open only under the commissioned hardware procedure.
+with open_serial() as link:
+    CommandTransmitter().send_batch(
+        [("U", 90), ("R", 90)], controller=link, safe=True, accept=accept
+    )
+```
+
+A rejection raises `TurnNotAccepted`, a subclass of `MotionUncertain`. The CLI exits with a nonzero status. Its `completed` field includes pulse
+completions, including the unaccepted turn, and `command` identifies that
+turn. Physical state needs operator review before further motion.
+
+Without `--socket`, the rotation CLI opens its own serial session. The
+cooperative bench lock prevents concurrent cooperating owners. Serial traces
+are stored under `~/.local/state/rubicon/`. Use `--interactive` for additional
+moves on a direct session.
+
+## Firmware and transport
+
+The flash script accepts an optional device path and requires Arduino Builder
+and avrdude on the Pi.
+
+```sh
+./tools/flash-arduino.sh --port /dev/your-device
+```
+
+Flashing requires the same hardware review and exclusive ownership as other
+hardware interaction. The receiver has no per-reset command counter. It latches
+a software stop and validates commands and opposite pairs.
+
+Frames are ASCII `body*CCCC\n` with CRC-16/CCITT-FALSE. Session and sequence
+identifiers suppress identical duplicates within a session. The host sends one
+command at a time and stops dispatch on uncertain completion. Reset discards
+the duplicate cache. ACK/DONE reports pulse execution and supplies no physical
+confirmation. The `!` software stop is unqualified and cannot replace local
+inhibition.
+
+Run the offline checks with `python3 -m unittest discover -s tests/uart -v`.

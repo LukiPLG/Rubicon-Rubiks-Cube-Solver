@@ -1,13 +1,6 @@
 #include "Protocol.h"
 #include "MotorDriver.h"
 
-#ifndef MOVE_LIMIT
-#define MOVE_LIMIT 6
-#endif
-#if MOVE_LIMIT < 1 || MOVE_LIMIT > 1024
-#error MOVE_LIMIT must be between 1 and 1024
-#endif
-
 // Historical six-motor test wiring. Physical face assignments are unverified.
 const MotorDriver motors[] = {
   {2, 8, false}, {3, 9, false}, {4, 10, false},
@@ -16,14 +9,7 @@ const MotorDriver motors[] = {
 bool stopLatched = false;
 bool motorInitialized[6] = {};
 
-// A reset starts a new allowance; a pair counts as one command.
-unsigned int movesUsed = 0;
-bool motionEnabled() { return !stopLatched && movesUsed < MOVE_LIMIT; }
-bool consumeMove() {
-  if (!motionEnabled()) return false;
-  ++movesUsed;
-  return true;
-}
+bool motionEnabled() { return !stopLatched; }
 void sendFrame(const char *data, size_t size) {
   Serial.write(reinterpret_cast<const uint8_t *>(data), size);
 }
@@ -35,7 +21,7 @@ bool stopRequested() {
   return stopLatched;
 }
 bool runMotor(uint8_t motor, int angle) {
-  if (motor < 1 || motor > 6 || stopRequested() || !consumeMove()) return false;
+  if (motor < 1 || motor > 6 || stopRequested() || !motionEnabled()) return false;
   if (!motorInitialized[motor - 1]) {
     beginMotor(motors[motor - 1]);
     motorInitialized[motor - 1] = true;
@@ -48,7 +34,7 @@ bool pairAllowed(uint8_t first, uint8_t second) {
          (first == 4 && second == 6) || (first == 6 && second == 4);
 }
 bool runMotorPair(uint8_t first, int firstAngle, uint8_t second, int secondAngle) {
-  if (!pairAllowed(first, second) || stopRequested() || !consumeMove()) return false;
+  if (!pairAllowed(first, second) || stopRequested() || !motionEnabled()) return false;
   if (!motorInitialized[first - 1]) {
     beginMotor(motors[first - 1]);
     motorInitialized[first - 1] = true;

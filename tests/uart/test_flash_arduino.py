@@ -49,28 +49,28 @@ class FlashTest(unittest.TestCase):
         return subprocess.run(['sh', str(SCRIPT), *args], env=self.env,
                               capture_output=True, text=True)
 
-    def test_limit_is_built_in_then_flashed_under_lock(self):
-        result = self.run_script('--limit', '0012', '--port', '/dev/fake')
+    def test_build_then_flash_under_lock(self):
+        result = self.run_script('--port', '/dev/fake')
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = self.log.read_text().splitlines()
-        self.assertIn('compiler.cpp.extra_flags=-DMOVE_LIMIT=12', lines)
+        self.assertFalse(any('MOVE_LIMIT' in line for line in lines))
         self.assertEqual(lines[lines.index('flock') + 1:lines.index('flock') + 3],
                          ['-n', '/tmp/rubicon-agent-bench.lock'])
         self.assertIn('avrdude', lines)
         self.assertIn('/dev/fake', lines)
         self.assertTrue(any(line.startswith('flash:w:') and line.endswith('/Arduino_Protocol.ino.hex:i') for line in lines))
-        self.assertIn('limit is 12', result.stdout)
+        self.assertIn('Flashed successfully', result.stdout)
         self.assertEqual(list(self.directory.glob('rubicon-build.*')), [])
 
     def test_failed_build_never_flashes(self):
         self.env['FAIL_BUILD'] = '1'
-        self.assertNotEqual(self.run_script('--limit', '6').returncode, 0)
+        self.assertNotEqual(self.run_script().returncode, 0)
         self.assertNotIn('avrdude', self.log.read_text())
         self.assertEqual(list(self.directory.glob('rubicon-build.*')), [])
 
     def test_failed_lock_never_flashes(self):
         self.env['FAIL_LOCK'] = '1'
-        self.assertNotEqual(self.run_script('--limit', '6').returncode, 0)
+        self.assertNotEqual(self.run_script().returncode, 0)
         self.assertNotIn('avrdude', self.log.read_text())
 
     def test_invalid_limit_is_rejected_before_build(self):
