@@ -63,8 +63,8 @@ class CommandTransmitter:
             raise ValueError('motor assignments must be distinct')
 
     def rotate(self, face, angle, opposite_face=None, opposite_angle=None, *,
-               logical=False, preview=False, controller_factory=None, port=PORT, safe=False, accept=None):
-        """Send signed motor angles, or return the command in preview mode."""
+               preview=False, controller_factory=None, port=PORT, safe=False, accept=None):
+        """Send logical face angles, or return the translated command in preview mode."""
         if (opposite_face is None) != (opposite_angle is None):
             raise ValueError('opposite face and angle must be supplied together')
         try:
@@ -81,10 +81,9 @@ class CommandTransmitter:
             if type(degrees) is not int or degrees not in (-90, 90, 180):
                 raise ValueError('angle must be -90, 90 or 180 degrees')
             motor, sign = self.__binding[item.value]
-            if logical:
-                if sign is None:
-                    raise ValueError(f'clockwise direction for {item.value} is unknown')
-                degrees *= sign
+            if sign is None:
+                raise ValueError(f'clockwise direction for {item.value} is unknown')
+            degrees *= sign
             command.extend((motor, degrees))
         command = tuple(command)
         if preview:

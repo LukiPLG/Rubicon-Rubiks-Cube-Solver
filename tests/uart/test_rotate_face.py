@@ -22,8 +22,9 @@ class RotateFaceTest(unittest.TestCase):
     def test_faces_and_pairs(self):
         transmitter = rotate_face.CommandTransmitter()
         for face, motor in {'R': 1, 'B': 2, 'F': 3, 'D': 4, 'L': 5, 'U': 6}.items():
-            self.assertEqual(transmitter.rotate(face, 90, preview=True), (motor, 90))
-        self.assertEqual(transmitter.rotate('R', 180, 'L', -90, preview=True), (1, 180, 5, -90))
+            sign = json.loads((ROOT / 'config/actuator.rubik-rpi.json').read_text())['faces'][face]['clockwise_sign']
+            self.assertEqual(transmitter.rotate(face, 90, preview=True), (motor, 90 * sign))
+        self.assertEqual(transmitter.rotate('R', 180, 'L', -90, preview=True), (1, -180, 5, 90))
         for args in (('R', 45), ('R', 90, 'F', -90), ('R', 90, 'L', None)):
             with self.assertRaises(ValueError):
                 transmitter.rotate(*args, preview=True)
@@ -40,13 +41,22 @@ class RotateFaceTest(unittest.TestCase):
         transmitter = rotate_face.CommandTransmitter()
         transmitter.rotate('U', 90, controller_factory=controller)
         transmitter.rotate('R', 180, 'L', -90, controller_factory=controller)
-        self.assertEqual(sent, [(6, 90), (1, 180, 5, -90)])
+        self.assertEqual(sent, [(6, -90), (1, -180, 5, 90)])
 
     def test_preview_needs_no_device(self):
         result = subprocess.run([sys.executable, str(ROOT / 'tools/rotate-face.py'),
                                  '--face', 'U', '--angle', '90', '--preview'],
                                 check=True, capture_output=True, text=True)
-        self.assertEqual(json.loads(result.stdout), {'motor_command': [6, 90]})
+        self.assertEqual(json.loads(result.stdout), {'motor_command': [6, -90]})
+
+    def test_logical_preview_applies_registered_sign(self):
+        profile = {"version": 1, "id": "synthetic", "faces": {
+            face: {"motor": i + 1, "clockwise_sign": -1 if face == "U" else 1}
+            for i, face in enumerate("URFDLB")}}
+        with mock.patch.object(rotate_face, 'CommandTransmitter', return_value=rotate_face.CommandTransmitter(profile)):
+            with mock.patch('sys.stdout', new_callable=__import__('io').StringIO) as output:
+                rotate_face.main(['--face', 'U', '--angle', '90', '--preview'])
+        self.assertEqual(json.loads(output.getvalue()), {'motor_command': [1, -90]})
 
     def test_interactive_keeps_one_serial_connection(self):
         instances = []
@@ -76,7 +86,7 @@ class RotateFaceTest(unittest.TestCase):
             rotate_face.main(['--face', 'U', '--angle', '90', '--port', '/dev/fake', '--interactive'])
         self.assertEqual(len(instances), 1)
         self.assertEqual([x[0] for x in instances[0].bodies], ['H', 'M', 'P'])
-        self.assertEqual(instances[0].bodies[2][3:], ['1', '90', '5', '-90'])
+        self.assertEqual(instances[0].bodies[2][3:], ['1', '-90', '5', '90'])
 
 
 if __name__ == '__main__':

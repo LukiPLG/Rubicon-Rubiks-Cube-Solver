@@ -1,5 +1,29 @@
 # Motor identification record and review
 
+The operator has now explicitly confirmed actuator verification for the current
+profile in chat. The scan accepts the operator's `COMMISSIONED` status. This
+records operator verification without an independently measured hardware pass.
+Scan geometry and the starting pose remain separate requirements.
+
+## Current operator report
+
+In the current chat, the operator reported that the actuator direction signs
+are correct, stated that the actuators had been commissioned, and requested
+that the actuator profile be commissioned. The current profile contains six
+direction signs and its status is `COMMISSIONED`. The scope, candidate and
+physical evidence behind that commissioning have not yet been provided here;
+the profile is not marked `BENCH_VERIFIED` by this report. In particular, the
+status and the operator's satisfaction do not by themselves resolve the prior
+binding or Up-motor mismatch. Review remains open pending the operator's current
+inspection and the relevant commissioning evidence.
+
+When asked about the earlier binding and Up-motor mismatch in the current chat,
+the operator replied, “I confirm those issues have been resolved.” This records
+the operator's report; it did not include the current cube/gripper position,
+local stop arrangement, or the measurements and candidate identities used to
+resolve the earlier issues. Those details and the scan-specific commissioning
+remain outstanding before a dependent hardware action.
+
 **Review open:** the operator reported that the cube is wobbly and motors
 almost always bind around 45 degrees. The present cube, gripper, driver-inhibit,
 and bench-ownership states are not established. Do not start the motor test,

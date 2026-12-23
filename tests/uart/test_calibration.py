@@ -18,26 +18,24 @@ class MappingTest(unittest.TestCase):
             f: {"motor": i + 1, "clockwise_sign": -1 if i % 2 else 1}
             for i, f in enumerate("URFDLB")}}
         transmitter = CommandTransmitter(profile)
-        self.assertEqual(tuple(transmitter.rotate(face, angle, logical=True, preview=True)
+        self.assertEqual(tuple(transmitter.rotate(face, angle, preview=True)
                                for face, angle in (("U", 90), ("R", 90), ("R", -90), ("R", 180))),
                          ((1, 90), (2, -90), (2, 90), (2, -180)))
         profile["faces"]["R"]["motor"] = 1
         with self.assertRaises(ValueError):
-            CommandTransmitter(profile).rotate("R", 90, logical=True, preview=True)
+            CommandTransmitter(profile).rotate("R", 90, preview=True)
 
     def test_unassigned_template_refuses_use(self):
         path = Path(__file__).resolve().parents[2] / "config/actuator.example.unassigned.json"
         with self.assertRaises(ValueError):
             CommandTransmitter(json.loads(path.read_text()))
 
-    def test_operator_mapping_keeps_unknown_directions_blocked(self):
-        path = Path(__file__).resolve().parents[2] / "config/actuator.rubik-rpi.json"
-        profile = json.loads(path.read_text())
-        self.assertEqual({face: entry["motor"] for face, entry in profile["faces"].items()},
-                         {"R": 1, "B": 2, "F": 3, "D": 4, "L": 5, "U": 6})
-        self.assertTrue(all(entry["clockwise_sign"] is None for entry in profile["faces"].values()))
+    def test_unknown_directions_block_logical_use(self):
+        profile = {"version": 1, "id": "synthetic", "faces": {
+            face: {"motor": i + 1, "clockwise_sign": None}
+            for i, face in enumerate("URFDLB")}}
         with self.assertRaises(ValueError):
-            CommandTransmitter(profile).rotate("R", 90, logical=True, preview=True)
+            CommandTransmitter(profile).rotate("R", 90, preview=True)
 
     def test_historical_sequence_remains_a_plan(self):
         plan = single_motor_suite()

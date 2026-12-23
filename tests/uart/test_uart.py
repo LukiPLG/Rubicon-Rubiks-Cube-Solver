@@ -207,7 +207,7 @@ class ProtocolIntegration(unittest.TestCase):
         link = ArduinoLink(port)
         result = module.CommandTransmitter(profile).rotate("R", 90, "L", -90,
                                                             controller_factory=lambda: link)
-        self.assertEqual(result, ((1, 90, 5, -90),))
+        self.assertEqual(result, ((1, -90, 5, 90),))
         self.assertEqual((port.commands, self.device.moves), (1, 1))
         with self.assertRaises(ProtocolError):
             link.send_batch([(1, 90)])
