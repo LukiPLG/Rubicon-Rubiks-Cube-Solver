@@ -93,15 +93,15 @@ class PreviewTest(unittest.TestCase):
                     run_scan(args, plan)
             self.assertFalse(args.output_dir.exists())
 
-    def test_verbose_observations_are_printed_as_json(self):
+    def test_verbose_prints_only_scanned_colors(self):
         import io
         from tools.scan_cube import print_verbose_event
         out = io.StringIO()
+        print_verbose_event({'event': 'move_requested', 'move': 'F'}, stream=out)
         print_verbose_event({'event': 'color_classification', 'step': 2, 'image': 'step02.jpg',
-                             'observations': {'D1': {'color': 'red', 'distance': 3.0}}}, stream=out)
-        result = json.loads(out.getvalue())
-        self.assertEqual(result['step'], 2)
-        self.assertEqual(result['observations']['D1']['color'], 'red')
+                             'observations': {'D1': {'color': 'red', 'distance': 3.0},
+                                              'L9': {'color': 'white'}}}, stream=out)
+        self.assertEqual(out.getvalue(), 'Step 02: D1=red L9=white\n')
 
     def test_preview_accepts_verbose_switch(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--output-dir', '/tmp/preview-only', '-v'],

@@ -79,8 +79,12 @@ def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
             raise ReviewRequired('capture has missing or unclassified required samples')
         for sample, target in step['sample_to_initial_facelet'].items():
             color = capture.observations[sample]['color']
-            if target in seen and seen[target] != color:
-                raise ReviewRequired(f'conflicting observations for {target}')
-            seen[target] = color
+            if target in seen and seen[target][0] != color:
+                previous_color, previous_step, previous_sample = seen[target]
+                raise ReviewRequired(
+                    f'conflicting observations for {target} (initial sticker): '
+                    f'step {previous_step:02d} {previous_sample}={previous_color}, '
+                    f'step {step["step"]:02d} {sample}={color}')
+            seen.setdefault(target, (color, step['step'], sample))
         results.append(capture.observations)
     return results

@@ -20,7 +20,7 @@ def main(argv=None):
     parser.add_argument('--safe', action='store_true',
                         help='print each intended move before execution')
     parser.add_argument('-v', '--verbose', action='store_true',
-                        help='print intermediate moves, observations and status to stderr')
+                        help='print the scanned region colors for each capture to stderr')
     parser.add_argument('--execute', action='store_true', help='run an attended scan')
     parser.add_argument('--commissioning', action='store_true',
                         help='allow an attended first scan with an unverified plan and vision profile')
@@ -69,21 +69,11 @@ def main(argv=None):
 
 
 def print_verbose_event(event, *, stream=None):
-    """Display useful live progress without contaminating the final JSON output."""
-    kind = event.get('event')
-    keys = {
-        'run_started': ('plan_id', 'profile_id', 'freshness', 'settle_seconds', 'safe'),
-        'move_requested': ('step', 'move'),
-        'move_observed': ('step', 'move', 'completed', 'physical_agreement', 'evidence_id'),
-        'camera_raw': ('image', 'freshness', 'sha256'),
-        'color_classification': ('step', 'image', 'observations'),
-        'capture_observed': ('step', 'evidence_id', 'fresh_after_barrier', 'freshness_assumed', 'visibility_verified'),
-        'scan_completed': ('status', 'freshness', 'restoration'),
-        'scan_stopped': ('error', 'review', 'restoration'),
-    }
-    if kind in keys:
-        details = {'event': kind, **{key: event[key] for key in keys[kind] if key in event}}
-        print(json.dumps(details, sort_keys=True), file=stream or sys.stderr, flush=True)
+    """Print one compact line per capture. Full evidence remains in the log."""
+    if event.get('event') == 'color_classification':
+        colors = ' '.join(f"{region}={item['color']}"
+                          for region, item in event['observations'].items())
+        print(f"Step {event['step']:02d}: {colors}", file=stream or sys.stderr, flush=True)
 
 
 def resolve_ports(camera_override=None, motor_override=None):

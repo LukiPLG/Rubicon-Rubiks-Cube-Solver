@@ -186,12 +186,18 @@ After physical verification, calculate the hash with
 Record `verified_distance_metric` as `hsv_hs_v1` only after verifying the
 color metric and its thresholds on the actual setup.
 
-`-v` / `--verbose` prints intermediate moves, captured-image paths, color
-classifications (including ranked reference scores and pixel diagnostics), and progress as JSON on
-stderr; the final reconstruction is printed on stdout. Classifications are also
-written to the event log before the operator reviews the image. `--safe` prints
-the intended logical move. Independent operator checks remain required after
-each turn and image in either mode.
+`-v` / `--verbose` prints one line of scanned region colors per capture to
+stderr, for example `Step 02: D1=red D2=white`. The final reconstruction is
+printed on stdout. Detailed classification evidence remains in the event log.
+Use `tools/detect_colors.py IMAGE --region D3 -v` for targeted diagnostics.
+`--safe` prints the intended logical move. Independent operator checks remain
+required after each turn and image in either mode.
+
+Region names identify positions in the camera view. The scan maps each
+observation back to its initial sticker identity before comparing colors.
+For example, after the first F turn, camera region D3 maps to initial R1,
+and L9 maps to initial D3. A changed color at camera D3 is expected; a
+disagreement between observations of the same initial sticker stops the scan.
 
 `--settle-seconds` is an optional post-move delay, in seconds; zero is the
 default. The scan records the camera's `UNVERIFIED` freshness and the explicit
