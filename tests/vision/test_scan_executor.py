@@ -66,12 +66,12 @@ class ExecutorTest(unittest.TestCase):
         original_rotate = bench.rotate
         def rotate(move, *, safe):
             self.assertTrue(safe)
-            self.assertIn('Intended logical move: D', output.getvalue())
+            self.assertIn('Intended logical move: D (+90°)', output.getvalue())
             return original_rotate(move, safe=safe)
         bench.rotate = rotate
         with contextlib.redirect_stderr(output):
             execute_scan(PLAN, bench, records.append, safe=True)
-        self.assertIn('Intended logical move: D', output.getvalue())
+        self.assertIn('Intended logical move: D (+90°)', output.getvalue())
 
     def test_experimental_freshness_assumption_is_recorded(self):
         bench, records = FakeBench(), []

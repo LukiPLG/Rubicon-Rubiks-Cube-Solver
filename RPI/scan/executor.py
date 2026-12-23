@@ -52,7 +52,8 @@ def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
         for move in step_moves:
             record({'event': 'move_requested', 'step': step['step'], 'move': str(move), 'safe': safe})
             if safe:
-                print(f'Intended logical move: {move}', file=sys.stderr, flush=True)
+                angle = {1: 90, 2: 180, 3: -90}[move.quarter_turns]
+                print(f'Intended logical move: {move} ({angle:+d}°)', file=sys.stderr, flush=True)
             evidence = bench.rotate(move, safe=safe)
             if not isinstance(evidence, MoveEvidence):
                 raise ReviewRequired('missing correlated move evidence')
