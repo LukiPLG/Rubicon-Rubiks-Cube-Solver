@@ -169,6 +169,55 @@ class CoverageTests(unittest.TestCase):
         self.assertTrue(all(len(samples) == 2 for pos, samples in cubies.items()
                             if pos != (1, 1, 1)))
 
+    def test_dfl_fixed_plan_against_independent_reference(self):
+        plan = json.loads((ROOT / 'config/scan/dfl-corner.simulated.json').read_text())
+        self.assertEqual(plan['qualification']['status'], 'SIMULATION_ONLY')
+        view = plan['view_contract']['sample_to_current_facelet']
+        self.assertEqual(set(view.values()), {'D1', 'F7', 'L9', 'D2', 'F8', 'D4', 'L8', 'F4', 'L6'})
+        initial = reference_apply(reference_apply(scan.IDENTITY, 'R'), "F'")
+        current, seen = initial, set()
+        for step in plan['steps']:
+            for move in step['moves_before_capture']:
+                current = reference_apply(current, move['face'] + {1: '', 2: '2', 3: "'"}[move['quarter_turns']])
+            for sample, target in step['sample_to_initial_facelet'].items():
+                original = scan.index(target)
+                self.assertEqual(current[scan.index(view[sample])], initial[original])
+                seen.add(original)
+        self.assertEqual(seen, scan.MOVABLE)
+        for move in plan['restore_moves']:
+            current = reference_apply(current, move['face'] + {1: '', 2: '2', 3: "'"}[move['quarter_turns']])
+        self.assertEqual(current, initial)
+
+    def test_bottom_view_d9_hidden_plan_against_independent_reference(self):
+        from RPI.scan.reconstruct import reconstruct
+        plan = json.loads((ROOT / 'config/scan/d-bottom-d9-hidden.simulated.json').read_text())
+        self.assertEqual(plan['qualification']['status'], 'SIMULATION_ONLY')
+        view = plan['view_contract']['sample_to_current_facelet']
+        self.assertEqual(set(view.values()), {'D1', 'D2', 'D3', 'D4', 'D6', 'D7', 'D8', 'F7', 'L9'})
+        self.assertEqual(len(plan['steps']), 21)
+        rng = random.Random(20261222)
+        for _ in range(10):
+            initial = scan.IDENTITY
+            for token in rng.choices(list(scan.PERMS), k=25):
+                initial = reference_apply(initial, token)
+            current, seen, observations = initial, set(), []
+            for step in plan['steps']:
+                for move in step['moves_before_capture']:
+                    current = reference_apply(current, move['face'] + {1: '', 2: '2', 3: "'"}[move['quarter_turns']])
+                observations.append({sample: {'color': scan.FACES[current[scan.index(position)] // 9]}
+                                     for sample, position in view.items()})
+                for sample, target in step['sample_to_initial_facelet'].items():
+                    original = scan.index(target)
+                    self.assertEqual(current[scan.index(view[sample])], initial[original])
+                    seen.add(original)
+            self.assertEqual(seen, scan.MOVABLE)
+            assembled = reconstruct(plan, observations, {face: face for face in scan.FACES})
+            self.assertEqual(assembled['status'], 'COMPLETE_UNVERIFIED')
+            self.assertEqual(assembled['facelets'], ''.join(scan.FACES[pos // 9] for pos in initial))
+            for move in plan['restore_moves']:
+                current = reference_apply(current, move['face'] + {1: '', 2: '2', 3: "'"}[move['quarter_turns']])
+            self.assertEqual(current, initial)
+
     def test_exported_fixed_scan_reconstructs_using_only_configured_routes(self):
         plan = json.loads((ROOT / 'config/scan/ufr-corner.simulated.json').read_text())
         self.assertEqual(plan['qualification']['status'], 'SIMULATION_ONLY')

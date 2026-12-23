@@ -64,27 +64,40 @@ class ColorTest(unittest.TestCase):
         cls.Image = Image
 
     def profile(self):
-        return {"version": 1, "id": "synthetic", "image_size": [2, 1],
-                "references": {"red": [255, 0, 0], "blue": [0, 0, 255]},
-                "regions": {"left": [0, 0, 1, 1], "right": [1, 0, 2, 1]},
+        refs = {"red": [255, 0, 0], "blue": [0, 0, 255]}
+        return {"version": 2, "distance_metric": "hsv_hs_v1", "id": "synthetic", "image_size": [2, 1],
+                "facelet_references": {"D1": dict(refs), "F7": dict(refs)},
                 "max_distance": 50, "min_margin": 20}
 
     def test_measured_colors_and_ambiguous_rejection(self):
         image = self.Image.new("RGB", (2, 1))
         image.putdata([(250, 0, 0), (128, 0, 128)])
-        result = classify(image, self.profile())
-        self.assertEqual(result["left"]["color"], "red")
-        self.assertEqual(result["right"]["color"], "UNKNOWN")
+        regions = {"D1": [0, 0, 1, 1], "F7": [1, 0, 2, 1]}
+        result = classify(image, self.profile(), regions)
+        self.assertEqual(result["D1"]["color"], "red")
+        self.assertEqual(result["F7"]["color"], "UNKNOWN")
 
     def test_invalid_profiles_are_rejected(self):
         image = self.Image.new("RGB", (2, 1))
+        regions = {"D1": [0, 0, 1, 1], "F7": [1, 0, 2, 1]}
         for key, value in (("image_size", [3, 1]), ("max_distance", None),
-                           ("regions", {"bad": [0, 0, 3, 1]}),
-                           ("references", {"red": [1, 2, 3]})):
+                           ("facelet_references", {"D1": {"red": [1, 2, 3]}}),
+                           ("version", 1)):
             profile = self.profile()
             profile[key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
-                classify(image, profile)
+                classify(image, profile, regions)
+        with self.assertRaises(ValueError):
+            classify(image, self.profile(), {"D1": [0, 0, 3, 1]})
+
+    def test_verbose_reports_clipping_as_diagnostic(self):
+        image = self.Image.new("RGB", (2, 1))
+        image.putdata([(255, 0, 0), (255, 252, 255)])
+        profile = self.profile()
+        profile["facelet_references"] = {"D1": profile["facelet_references"]["D1"]}
+        result = classify(image, profile, {"D1": [0, 0, 2, 1]}, verbose=True)["D1"]["details"]
+        self.assertEqual(result["fraction_any_channel_255"], 1.0)
+        self.assertEqual(result["fraction_all_channels_at_least_250"], 0.5)
 
 
 if __name__ == "__main__":
