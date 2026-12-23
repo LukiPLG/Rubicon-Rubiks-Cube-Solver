@@ -1,9 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
+  "distance_metric": "hsv_hs_v1",
   "id": "synthetic-example-not-calibrated",
   "image_size": [2, 1],
-  "references": {"red": [255, 0, 0], "blue": [0, 0, 255]},
-  "regions": {"left": [0, 0, 1, 1], "right": [1, 0, 2, 1]},
+  "facelet_references": {
+    "D1": {"red": [255, 0, 0], "blue": [0, 0, 255]},
+    "F7": {"red": [255, 0, 0], "blue": [0, 0, 255]}
+  },
   "max_distance": 50,
   "min_margin": 20
 }

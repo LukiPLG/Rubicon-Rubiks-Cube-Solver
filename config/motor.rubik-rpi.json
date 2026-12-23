@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "rubik-rpi-arduino-serial",
+  "source": "Existing transmitter default port",
+  "port": "/dev/serial/by-id/usb-Arduino__www.arduino.cc__0043_1453630343035181D040-if00"
+}

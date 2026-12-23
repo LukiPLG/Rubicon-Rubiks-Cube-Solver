@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from RPI.communication.link import CommandRejected, MotionUncertain, ProtocolError, TurnNotAccepted
 from RPI.communication.socket_link import read_message, write_message
-from RPI.communication.transmitter import PORT, open_serial
+from RPI.communication.transmitter import open_serial
 
 
 def confirm(command):
@@ -61,7 +61,7 @@ class Handler(socketserver.StreamRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', default=PORT)
+    parser.add_argument('--port', help='override the configured motor controller port')
     parser.add_argument('--socket', required=True, help='new Unix socket path in a private directory')
     parser.add_argument('--secure', action='store_true', help='confirm each command in this terminal')
     parser.add_argument('--safe', action='store_true', help='require post-turn acceptance for every client')

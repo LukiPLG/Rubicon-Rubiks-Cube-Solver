@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from RPI.communication.link import ProtocolError
-from RPI.communication.transmitter import CommandTransmitter, PORT, open_serial
+from RPI.communication.transmitter import CommandTransmitter, open_serial
 from RPI.communication.socket_link import SocketLink
 
 
@@ -28,7 +28,7 @@ def main(argv=None):
     parser.add_argument('--opposite-angle', type=int, choices=(-90, 90, 180))
     parser.add_argument('--move', nargs='+', action='append', metavar='FACE_OR_ANGLE',
                         help='repeat for ordered moves, such as --move U 90 or --move R 90 L -90')
-    parser.add_argument('--port', default=PORT)
+    parser.add_argument('--port', help='override the configured motor controller port')
     parser.add_argument('--socket', help='use an existing local link owner')
     parser.add_argument('--safe', action='store_true', help='require physical acceptance after each turn')
     parser.add_argument('--preview', action='store_true')

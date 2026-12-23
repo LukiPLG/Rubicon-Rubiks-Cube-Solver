@@ -12,8 +12,19 @@ import time
 from RPI.communication.link import ArduinoLink, MotionUncertain, TurnNotAccepted
 from RPI.domain import Face
 
-PORT = '/dev/serial/by-id/usb-Arduino__www.arduino.cc__0043_1453630343035181D040-if00'
+DEFAULT_MOTOR_CONFIG = Path(__file__).resolve().parents[2] / 'config/motor.rubik-rpi.json'
 BENCH_LOCK = '/tmp/rubicon-agent-bench.lock'
+
+
+def motor_port(config_path=DEFAULT_MOTOR_CONFIG):
+    """Read the motor controller serial port without opening hardware."""
+    config = json.loads(Path(config_path).read_text())
+    if not isinstance(config, dict) or type(config.get('version')) is not int or config['version'] != 1:
+        raise ValueError('expected a version 1 motor controller configuration')
+    port = config.get('port')
+    if not isinstance(port, str) or not port.strip():
+        raise ValueError('motor controller configuration requires a serial port')
+    return port
 
 class _RecordingPort:
     def __init__(self, device, trace):
@@ -63,7 +74,7 @@ class CommandTransmitter:
             raise ValueError('motor assignments must be distinct')
 
     def rotate(self, face, angle, opposite_face=None, opposite_angle=None, *,
-               preview=False, controller_factory=None, port=PORT, safe=False, accept=None):
+               preview=False, controller_factory=None, port=None, safe=False, accept=None):
         """Send logical face angles, or return the translated command in preview mode."""
         if (opposite_face is None) != (opposite_angle is None):
             raise ValueError('opposite face and angle must be supplied together')
@@ -106,7 +117,9 @@ class CommandTransmitter:
 
 
 @contextmanager
-def open_serial(port=PORT, *, confirm=None):
+def open_serial(port=None, *, confirm=None):
+    if port is None:
+        port = motor_port()
     try:
         import serial
     except ImportError as exc:

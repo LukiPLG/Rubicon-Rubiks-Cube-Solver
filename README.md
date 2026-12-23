@@ -36,3 +36,8 @@ The Python [RPI core](RPI/README.md) implements the immutable cube model, logica
 moves, legality validation, Kociemba adapter, seeded scrambling, logical plan
 compilation and sticker-preserving four-side gripper alignment. It operates
 entirely offline. See its README for installation, examples and test commands.
+
+## Camera development
+
+See [camera diagnostics](docs/validation/CAMERA_DIAGNOSTICS.md) for the attended
+capture CLI, offline color analysis, Python APIs and validation limits.

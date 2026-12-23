@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Preview or run an attended, commissioned experimental cube scan."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import subprocess
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--plan', type=Path, default=ROOT / 'config/scan/d-bottom-d9-hidden.simulated.json')
+    parser.add_argument('--output-dir', type=Path, help='new directory for distinct image files')
+    parser.add_argument('--safe', action='store_true',
+                        help='print each intended move before execution')
+    parser.add_argument('-v', '--verbose', action='store_true',
+                        help='print intermediate moves, observations and status to stderr')
+    parser.add_argument('--execute', action='store_true', help='run an attended scan')
+    parser.add_argument('--commissioning', action='store_true',
+                        help='allow an attended first scan with an unverified plan and vision profile')
+    parser.add_argument('--colors', dest='profile', type=Path,
+                        default=ROOT / 'config/vision/colors.json', help='color calibration JSON')
+    parser.add_argument('--regions', type=Path, help='regions JSON (default: config/vision/regions.json)')
+    parser.add_argument('--centers', type=Path,
+                        default=ROOT / 'config/vision/centers.template.json',
+                        help='registered face-to-color mapping (default: config/vision/centers.template.json)')
+    parser.add_argument('--camera-port', help='override configured camera serial port')
+    parser.add_argument('--motor-port', help='override configured Arduino serial port')
+    parser.add_argument('--settle-seconds', type=float, default=0, help='experimental delay after each move; does not verify freshness')
+    args = parser.parse_args(argv)
+    if args.output_dir is None:
+        parser.error('--output-dir is required for preview and execution')
+    if args.commissioning and not args.execute:
+        parser.error('--commissioning requires --execute')
+    if not math.isfinite(args.settle_seconds) or args.settle_seconds < 0:
+        parser.error('--settle-seconds must be finite and nonnegative')
+    try:
+        plan = json.loads(args.plan.read_text())
+        if plan['schema_version'] != 1 or plan['requires']['cube_convention'] != 'URFDLB-v1':
+            raise ValueError('unsupported plan')
+        if args.execute:
+            return run_scan(args, plan)
+        commands = []
+        for number, step in enumerate(plan['steps']):
+            if step['step'] != number:
+                raise ValueError('scan steps must be ordered and contiguous')
+            for move in step['moves_before_capture']:
+                face, turns = move['face'], move['quarter_turns']
+                if face not in ('U', 'R', 'F', 'D', 'L', 'B') or type(turns) is not int or turns not in (1, 2, 3):
+                    raise ValueError('invalid move')
+                commands.append({'kind': 'rotation', 'blocking': True, 'logical_face': face,
+                    'logical_quarter_turns': turns, 'safe': args.safe,
+                    'argv': [sys.executable, str(ROOT / 'tools/rotate-face.py'),
+                             '--face', face, '--angle', str({1: 90, 2: 180, 3: -90}[turns])] + (['--safe'] if args.safe else []),
+                    'qualification': 'UNVERIFIED; preview only'})
+            commands.append({'kind': 'capture', 'blocking': True, 'argv': [sys.executable,
+                str(ROOT / 'tools/capture_camera.py'), '--output', str(args.output_dir / f'step{number:02d}.jpg')]})
+        print(json.dumps({'status': 'PREVIEW_ONLY', 'plan_id': plan['plan_id'],
+                          'commands': commands,
+                          'restoration': 'not scheduled: requires separately reviewed physical state'}, indent=2))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        parser.exit(2, f'Scan failed: {exc}\n')
+
+
+def print_verbose_event(event, *, stream=None):
+    """Display useful live progress without contaminating the final JSON output."""
+    kind = event.get('event')
+    keys = {
+        'run_started': ('plan_id', 'profile_id', 'freshness', 'settle_seconds', 'safe'),
+        'move_requested': ('step', 'move'),
+        'move_observed': ('step', 'move', 'completed', 'physical_agreement', 'evidence_id'),
+        'camera_raw': ('image', 'freshness', 'sha256'),
+        'color_classification': ('step', 'image', 'observations'),
+        'capture_observed': ('step', 'evidence_id', 'fresh_after_barrier', 'freshness_assumed', 'visibility_verified'),
+        'scan_completed': ('status', 'freshness', 'restoration'),
+        'scan_stopped': ('error', 'review', 'restoration'),
+    }
+    if kind in keys:
+        details = {'event': kind, **{key: event[key] for key in keys[kind] if key in event}}
+        print(json.dumps(details, sort_keys=True), file=stream or sys.stderr, flush=True)
+
+
+def resolve_ports(camera_override=None, motor_override=None):
+    """Resolve configured device paths without opening either device."""
+    sys.path.insert(0, str(ROOT))
+    from RPI.communication.transmitter import motor_port
+    from RPI.vision.bench_camera import camera_port
+    return (camera_override if camera_override is not None else camera_port(),
+            motor_override if motor_override is not None else motor_port())
+
+
+def run_scan(args, plan):
+    # All checks before opening either device. The plan/profile gates must not be
+    # satisfied by changing status fields without the corresponding evidence.
+    sys.path.insert(0, str(ROOT))
+    from PIL import Image
+    from RPI.communication.transmitter import open_serial
+    from RPI.scan.executor import execute_scan
+    from RPI.scan.physical import PhysicalBench
+    from RPI.scan.reconstruct import reconstruct
+    from RPI.vision.colors import classify
+    from RPI.vision.profiles import load_profiles
+    from RPI.vision.esp32_usb import BAUD_RATE
+    import serial
+
+    profile, regions, regions_path = load_profiles(args.profile, args.regions)
+    centers = json.loads(args.centers.read_text())
+    # Validate plan identity maps, moves, restoration and center registration offline.
+    dummy = [{sample: {'color': 'UNKNOWN'} for sample in step['sample_to_initial_facelet']}
+             for step in plan['steps']]
+    reconstruct(plan, dummy, centers)
+    classify(Image.new('RGB', tuple(profile['image_size'])), profile, regions)
+    if set(regions) != set(plan['view_contract']['sample_to_current_facelet']):
+        raise ValueError('profile regions do not match scan samples')
+    color_names = set(next(iter(profile['facelet_references'].values())))
+    if color_names != set(centers.values()):
+        raise ValueError('profile colors must match registered center colors')
+    bench = PhysicalBench(plan, profile, None, None, args.output_dir, lambda event: None,
+                          settle_seconds=args.settle_seconds, commissioning=args.commissioning,
+                          regions=regions, verbose=args.verbose)
+    bench.preflight(plan)
+    if not args.commissioning:
+        region_hash = hashlib.sha256(regions_path.read_bytes()).hexdigest()
+        if profile.get('verified_regions_sha256') != region_hash:
+            raise ValueError('region configuration does not match the commissioned color profile')
+    if not sys.stdin.isatty():
+        raise ValueError('hardware scan requires an attended operator terminal')
+    print('Attended experimental scan:', plan['plan_id'], flush=True)
+    if args.commissioning:
+        print('Commissioning run. The scan plan and camera regions may be unverified.', flush=True)
+        moves = [m for step in plan['steps'] for m in step['moves_before_capture']]
+        print(f'{len(moves)} blocking turns, {len(plan["steps"])} captures. '
+              'No automatic restoration. Stop at any unexpected motion, binding, '
+              'occlusion or uncertain result.', flush=True)
+    print('Camera freshness is ASSUMED and remains UNVERIFIED. Each turn and image requires '
+          'independent operator inspection. There is no automatic restoration.', flush=True)
+    print('Confirm bench ownership, local stop/inhibit, commissioned plan and profiles, registered '
+          'starting pose, clearance and the required camera views. Stop if anything is uncertain. '
+          'Type yes to begin: ', end='', flush=True)
+    if input().strip().lower() != 'yes':
+        raise ValueError('operator did not authorize the bounded scan')
+    camera_device, motor_device = resolve_ports(args.camera_port, args.motor_port)
+    args.output_dir.mkdir(parents=False, exist_ok=False)
+    with (args.output_dir / 'events.jsonl').open('x') as log:
+        def record(event):
+            log.write(json.dumps({'recorded_at_utc': datetime.now(timezone.utc).isoformat(), **event}) + '\n')
+            log.flush()
+            os.fsync(log.fileno())
+            if args.verbose:
+                print_verbose_event(event)
+        def sha(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        identities = {str(path): sha(path) for path in (
+            args.plan, args.profile, args.centers, ROOT / 'config/actuator.rubik-rpi.json',
+            ROOT / 'RPI/scan/executor.py', ROOT / 'RPI/scan/physical.py',
+            ROOT / 'RPI/scan/reconstruct.py', ROOT / 'RPI/vision/colors.py',
+            ROOT / 'RPI/vision/profiles.py', ROOT / 'RPI/vision/esp32_usb.py', ROOT / 'RPI/communication/transmitter.py',
+            ROOT / 'RPI/communication/link.py', Path(__file__).resolve())}
+        identities[str(regions_path)] = sha(regions_path)
+        if args.camera_port is None:
+            identities[str(ROOT / 'config/camera.rubik-rpi.json')] = sha(ROOT / 'config/camera.rubik-rpi.json')
+        if args.motor_port is None:
+            identities[str(ROOT / 'config/motor.rubik-rpi.json')] = sha(ROOT / 'config/motor.rubik-rpi.json')
+        def git(*arguments):
+            try:
+                return subprocess.run(['git', '-C', str(ROOT), *arguments], check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            except (OSError, subprocess.CalledProcessError):
+                return None
+        record({'event': 'run_started', 'plan_id': plan['plan_id'], 'profile_id': profile['id'],
+                'input_and_source_sha256': identities, 'git_commit': git('rev-parse', 'HEAD'),
+                'working_tree': git('status', '--porcelain', '--untracked-files=all'),
+                'camera_port': camera_device, 'motor_port': motor_device,
+                'freshness': 'UNVERIFIED_ASSUMED', 'settle_seconds': args.settle_seconds,
+                'commissioning': args.commissioning,
+                'safe': args.safe, 'operator_preflight': 'yes'})
+        bench.record = record
+        try:
+            # open_serial holds the cooperative bench lock throughout both device sessions.
+            with open_serial(motor_device) as controller:
+                with serial.Serial(camera_device, BAUD_RATE, timeout=15, write_timeout=15, exclusive=True) as camera:
+                    bench.controller, bench.camera = controller, camera
+                    samples = execute_scan(plan, bench, record, safe=args.safe, assume_fresh=True)
+            result = reconstruct(plan, samples, centers)
+            result['status_physical'] = 'HARDWARE_PENDING'
+            result['freshness'] = 'UNVERIFIED_ASSUMED'
+            result['bench_state'] = 'not restored; last completed scan pose predicted, physical state requires review'
+            with (args.output_dir / 'result.json').open('x') as output:
+                json.dump(result, output, indent=2)
+                output.write('\n')
+            record({'event': 'scan_completed', 'status': result['status'],
+                    'freshness': 'UNVERIFIED_ASSUMED', 'restoration': 'not attempted'})
+            print(json.dumps(result, indent=2))
+            return 0 if result['status'] == 'COMPLETE_UNVERIFIED' else 1
+        except BaseException as exc:
+            record({'event': 'scan_stopped', 'error': str(exc), 'review': 'REQUIRED',
+                    'restoration': 'not attempted'})
+            raise
+
+
+if __name__ == '__main__':
+    sys.exit(main())
