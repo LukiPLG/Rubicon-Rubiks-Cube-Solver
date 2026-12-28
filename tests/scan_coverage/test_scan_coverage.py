@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import random
 import unittest
+from RPI.scan.facelet_format import facelet_string
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -213,7 +214,7 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(seen, scan.MOVABLE)
             assembled = reconstruct(plan, observations, {face: face for face in scan.FACES})
             self.assertEqual(assembled['status'], 'COMPLETE_UNVERIFIED')
-            self.assertEqual(assembled['facelets'], ''.join(scan.FACES[pos // 9] for pos in initial))
+            self.assertEqual(facelet_string(assembled['facelets']), ''.join(scan.FACES[pos // 9] for pos in initial))
             for move in plan['restore_moves']:
                 current = reference_apply(current, move['face'] + {1: '', 2: '2', 3: "'"}[move['quarter_turns']])
             self.assertEqual(current, initial)

@@ -54,6 +54,32 @@ class PhysicalScanTest(unittest.TestCase):
             self.assertEqual(records[0]['freshness'], 'UNVERIFIED')
             self.assertEqual(evidence.observations['a']['color'], 'red')
 
+    def test_restoration_preflight_translates_moves_without_sending(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            controller = Controller()
+            bench = self.make_bench(folder, controller, [])
+            bench.plan['restore_moves'] = [{'face': 'D', 'quarter_turns': 3}]
+            bench.preflight_restoration(bench.plan)
+            self.assertEqual(controller.commands, [])
+
+    def test_state_checkpoint_records_operator_observation(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            records = []
+            bench = self.make_bench(folder, Controller(), records)
+            with patch('builtins.input', return_value='yes'):
+                check = bench.capture_initial_state()
+            self.assertTrue(check.accepted)
+            self.assertEqual(records[-1]['verification'], 'OPERATOR_OBSERVATION')
+
+    def test_denied_state_checkpoint_is_not_accepted(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            records = []
+            bench = self.make_bench(folder, Controller(), records)
+            with patch('builtins.input', return_value='no'):
+                check = bench.capture_initial_state()
+            self.assertEqual(records[-1]['answer'], 'no')
+            self.assertFalse(check.accepted)
+
     def test_verbose_capture_includes_classification_details(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             records = []
@@ -67,17 +93,16 @@ class PhysicalScanTest(unittest.TestCase):
             classification = next(event for event in records if event['event'] == 'color_classification')
             self.assertIn('details', classification['observations']['a'])
 
-    def test_uncommissioned_plan_stops_in_preflight(self):
+    def test_uncommissioned_actuator_stops_in_preflight(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             bench = self.make_bench(folder, Controller(), [])
-            bench.plan['qualification']['status'] = 'SIMULATION_ONLY'
+            bench.actuator['status'] = 'UNCOMMISSIONED'
             with self.assertRaises(ValueError):
                 bench.preflight(bench.plan)
 
-    def test_commissioning_allows_draft_scan_but_requires_actuators(self):
+    def test_draft_scan_profile_still_requires_calibrated_actuators(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             bench = self.make_bench(folder, Controller(), [])
-            bench.commissioning = True
             bench.plan['qualification']['status'] = 'SIMULATION_ONLY'
             bench.profile['status'] = 'DRAFT'
             bench.actuator['status'] = 'COMMISSIONED'

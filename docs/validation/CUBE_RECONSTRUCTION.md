@@ -1,8 +1,8 @@
 # Cube reconstruction and color calibration
 
-The attended experimental scan command connects to the robot and camera after
-its commissioning checks and operator preflight pass. The bundled scan plan is
-simulation-only and requires commissioning before normal use. The camera reports freshness as `UNVERIFIED`; for this
+The scan command plans scan followed by attended restoration. The bundled scan
+plan is simulation-only; the new restoration path requires review and physical
+commissioning before use. The camera reports freshness as `UNVERIFIED`; for this
 bounded experiment the operator has requested that freshness be assumed, and
 the result records that assumption. Neither an operator prompt nor a delay
 proves freshness or physical movement.
@@ -11,7 +11,7 @@ The [default bottom-view plan](../../config/scan/d-bottom-d9-hidden.simulated.js
 assumes D1, D2, D3, D4, D6, D7 and D8 are readable, together with F7 and L9
 at the D/F/L corner. D9 and the center D5 are excluded. In simulation it covers
 all 48 movable stickers using 20 scan turns and 21 captures. Its inverse
-restoration listing has 20 turns, and is not executed automatically. The route
+restoration listing has 20 turns. The route
 is not proven optimal. The previous D/F/L and U/F/R plans describe other views.
 The new visibility mask and route have not been independently verified on hardware.
 Sticker colors at a corner do not establish the six fixed center colors, which
@@ -110,10 +110,16 @@ The scan reads its registered center colors from
 Verify that all six values match the cube's fixed centers in the robot frame.
 Use `--centers other.json` for another registration.
 
-The scan retains per-sample observations and reports a 54-character URFDLB
-facelet string when reconstruction succeeds. Missing or conflicting observations
+The scan retains per-sample observations and reports six readable 3×3 face grids
+when reconstruction succeeds. The solver converts these grids into a 54-character
+URFDLB string. Missing or conflicting observations
 prevent a complete result. The result describes the initial configuration
-predicted by the plan.
+predicted by the plan. Its `result.json` uses the same scan-result structure as
+the [manual scan template](../../config/manual-scan.template.json), with
+`source: camera` rather than `source: manual`. Older camera results without a
+source field are treated as camera results by `tools/solve.py`; legacy flat
+facelet strings remain supported. The six center labels are inserted from the
+registered face convention, not measured by the camera.
 
 A new capture output file prevents accidental reuse of an old file. The camera
 firmware may still return a buffered frame exposed before the request, so file
@@ -124,7 +130,7 @@ with physical measurements before claiming that frames are fresh.
 ## Preview the proposed command order
 
 ```sh
-python3 tools/scan_cube.py --safe --output-dir /path/to/new-scan-directory
+python3 tools/scan_cube.py --preview --safe
 ```
 
 This prints commands only; it does not open devices or execute anything. The
@@ -135,38 +141,44 @@ are required in either mode.
 
 ## Attended experimental scan
 
-For the first attended commissioning scan, use `--commissioning` with
-`--execute`. This permits a simulation plan and a draft vision profile so they
-can be evaluated on the bench. It retains the actuator status check, preflight
-review, physical turn and image checks, and stop-on-uncertainty behavior.
-It does not automatically qualify the plan or profile after a run.
+Use the attended safe-mode procedure after establishing physical preconditions.
+The scan permits a simulation plan and draft vision profile for an attended
+test. It checks the actuator profile, requires an interactive operator, checks
+each physical turn and capture, and stops on uncertainty. A run does not by
+itself qualify a plan or profile.
 
 ```sh
-python3 tools/scan_cube.py --execute --commissioning --safe -v \
-  --regions new-regions.json --colors new-colors.json \
-  --output-dir scan-run-001
+python3 tools/scan_cube.py --safe
 ```
+
+The script selects and prints a unique `scan-run-*` evidence directory in the
+current directory. Use `--output-dir`, `--regions`, `--colors`, `--centers`,
+or `-v` to override defaults when needed. `--safe` previously selected a
+preview; it now requests execution. Use `--preview --safe` for preview only.
 
 Before authorizing, establish the starting pose, clearance and local stop.
 Review the listed scan scope and inspect each turn and required image. Stop if
 the physical result or visibility is uncertain. Captures and the first failure
-remain in the output directory. No automatic restoration is performed.
+remain in the output directory. Restoration is attempted only after the scan
+and independent scan-end verification both succeed.
+
+At the initial, scan-end and restored checkpoints, the operator confirms the
+required physical state is known and consistent with the expected state. The
+initial check occurs before opening serial. If a required condition is hidden or
+uncertain, stop and review it. Operator observations are logged separately from
+camera evidence and do not by themselves establish hardware validation.
 
 After the exact plan and camera profile have been commissioned and their
 qualification records reflect that evidence, run:
 
 ```sh
-python3 tools/scan_cube.py --execute --safe -v --plan commissioned-plan.json \
+python3 tools/scan_cube.py --safe -v --plan commissioned-plan.json \
   --colors commissioned-colors.json --regions commissioned-regions.json \
   --output-dir /path/to/new-scan-directory --settle-seconds 0
 ```
 
-The scan checks that both the plan's `qualification.status` and the profile's
-`status` are `BENCH_VERIFIED`, and that the actuator profile is also
-`BENCH_VERIFIED`; the bundled plan, actuator profile and newly built calibration
-profiles do not meet those requirements. Do not change those fields
-without the physical commissioning evidence. Preflight also requires registered
-center colors, matching region names, an operator terminal, a qualified local
+The scan requires a commissioned actuator profile, registered center colors,
+matching region names, an operator terminal, a qualified local
 stop/inhibit procedure, a known starting pose and a reviewed scenario. It opens
 serial devices only after the operator accepts the preflight.
 
@@ -175,10 +187,10 @@ The default camera port is read from
 controller port from [motor.rubik-rpi.json](../../config/motor.rubik-rpi.json).
 Use `--camera-port` or `--motor-port` to override either for a run.
 
-For a commissioned scan the color profile's `verified_regions_sha256` must
+If the color profile is marked `BENCH_VERIFIED`, its `verified_regions_sha256` must
 match the SHA-256 hash of the independently verified regions file. Record that
 hash when the geometry is commissioned. A change to the regions file requires
-revalidation. The attended commissioning mode permits draft files.
+revalidation. Draft profiles are accepted for attended tests and remain unverified.
 
 After physical verification, calculate the hash with
 `shasum -a 256 config/vision/regions.json` and record it as
@@ -206,7 +218,8 @@ experimental assumption. A delay is not a freshness proof. The result remains
 scan. The operator must independently inspect each physical turn and each image
 and its sample regions. Declining a check, an unknown color, conflicting
 observations, or an I/O failure stops the sequence; there is no automatic retry
-or restoration. Original images and a flushed event log remain in the new
-output directory. Successful completion writes the predicted initial cube to
-`result.json`; the cube remains at the last scan pose. Restoration requires a
-separate review.
+or recovery restoration after a failure. Original images and a flushed event log
+remain in the new output directory. The proposed success path executes the
+prevalidated restoration moves one at a time and requires an operator final
+state check before writing `result.json`. The result remains physically
+unvalidated until independently checked; this path has only been tested offline.

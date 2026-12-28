@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
 import unittest
+import tempfile
 
 from RPI.domain.cube import Cube
 from RPI.domain.face import FaceletIndex
 from RPI.domain.moves import LogicalMove, MoveSequence
 from RPI.scan.reconstruct import reconstruct
+from RPI.scan.facelet_format import facelet_string
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = json.loads((ROOT / 'config/scan/ufr-corner.simulated.json').read_text())
@@ -28,8 +30,24 @@ class ScanTest(unittest.TestCase):
         cube = Cube.solved().apply(MoveSequence.parse("R U2 F' L D B2"))
         result = reconstruct(PLAN, samples(cube), COLORS)
         self.assertEqual(result['status'], 'COMPLETE_UNVERIFIED')
-        self.assertEqual(result['facelets'], cube.to_facelets())
+        self.assertEqual(result['source'], 'camera')
+        self.assertEqual(facelet_string(result['facelets']), cube.to_facelets())
+        self.assertEqual({face: rows[1][1] for face, rows in result['facelets'].items()},
+                         {face: face for face in 'URFDLB'})
         self.assertEqual(result['legality_issues'], [])
+        manual_example = json.loads((ROOT / 'config/manual-scan.example.json').read_text())
+        self.assertEqual(set(result), set(manual_example))
+
+    def test_readable_camera_result_loads_in_solver(self):
+        from tools.solve import load_scan
+        cube = Cube.solved().apply(MoveSequence.parse("R U2 F'"))
+        result = reconstruct(PLAN, samples(cube), COLORS)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'result.json'
+            path.write_text(json.dumps(result, indent=2))
+            loaded, source = load_scan(path)
+        self.assertEqual(loaded, cube)
+        self.assertEqual(source, 'camera-initial-state')
 
     def test_conflict_blocks_reconstruction(self):
         observed = samples(Cube.solved())
