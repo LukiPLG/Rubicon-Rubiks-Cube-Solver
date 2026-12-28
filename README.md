@@ -37,6 +37,11 @@ moves, legality validation, Kociemba adapter, seeded scrambling, logical plan
 compilation and sticker-preserving four-side gripper alignment. It operates
 entirely offline. See its README for installation, examples and test commands.
 
+For a hand-entered scan, an offline Kociemba solution and the attended safe-mode
+execution path, see the [manual scan guide](docs/validation/MANUAL_SCAN.md).
+The new execution path requires the hardware review and qualification described
+there.
+
 ## Camera development
 
 See [camera diagnostics](docs/validation/CAMERA_DIAGNOSTICS.md) for the attended

@@ -8,10 +8,28 @@ operator through the current chat. Use camera observations and independent
 measurements throughout development. Passing software tests or receiving
 `ACK`/`DONE` does not establish that the physical cube moved correctly.
 
-**Whenever hardware-oriented correctness is uncertain, report it immediately,
-initiate operator review, and stop dependent hardware actions until the review
-authorizes a concrete next step.** Do not silently guess, compensate, retry motion,
-or claim success. This is the operator's explicit repository policy.
+**When an actual or proposed physical action has unresolved uncertainty affecting
+its safe execution or physical result, report it, initiate operator review, and
+stop dependent actions until the review authorizes a concrete next step.** Do not
+silently guess, compensate, retry motion, or claim success. An unvalidated code
+change or an exploratory image of unknown freshness is not by itself such an
+incident: identify its limits and continue independent work.
+
+Hardware-facing code may be designed, written, modified and tested offline before
+its physical behavior is validated, including while a review is open. Report the
+change as `HARDWARE_PENDING` until its required physical checks are complete. This
+status does not mean the implementation must be deleted, disabled in source, or
+withheld from the user.
+
+The operator has commissioned the attended safe-mode procedure for testing
+motion scripts; see the [motor record](docs/validation/MOTOR_IDENTIFICATION.md)
+and [safe-mode behavior](docs/architecture/UART_PROTOCOL.md#post-turn-safe-mode).
+Use it within its established scope to assess new moves or scripts, after checking
+the physical preconditions and local stop arrangement. A new move does not by
+itself require a separate commissioning approval when this procedure covers it.
+Safe mode pauses after pulse completion for operator inspection; it is not an
+emergency stop, a guarantee of safe motion, or proof of a correct turn. If the
+procedure does not cover the proposed action, review a concrete plan first.
 
 Read [the validation flow](docs/validation/WORKFLOW.md) before hardware-affecting
 work. It defines review triggers, evidence, recovery and completion. Use the
@@ -29,18 +47,30 @@ interfaces described in the architecture remain proposed until implemented.
 - Check any open review, last known physical state, candidate/configuration
   identity, and whether the intended scenario has actually been commissioned.
   Do not inherit a trusted pose or qualification from an unrelated session/build.
-- Before hardware interaction, state the bounded scenario, preconditions,
-  expected observations, limits and stop conditions. Existing authorization for
-  that commissioned scope persists; routine checks within it need no new approval.
+- Before control, reset, flashing, or a test that can move hardware, state the
+  bounded scenario, preconditions, expected observations, limits and stop
+  conditions. Existing authorization for that commissioned scope persists;
+  routine checks within it need no new approval.
 
 ## Work and validate
 
 - Use focused software checks, then the smallest relevant commissioned hardware
   scenario on the actual candidate. Keep exhaustive algorithms and fault
   exploration offline. Use the change-impact table in the validation regime.
-- Acquire exclusive bench ownership before control, reset, flashing or scan
-  acquisition. Inspect fresh, correlated pre/post images and required intermediate
-  evidence; a feed URL or an image the agent has not inspected is not validation.
+- Acquire exclusive bench ownership before control, reset, flashing or a scan
+  that coordinates camera acquisition with motion. A standalone camera preview or
+  snapshot that cannot move, reset, or alter the robot may be acquired for
+  inspection without prior proof of freshness or a commissioned motion scenario.
+  Coordinate shared camera access and do not disrupt an active capture. If opening
+  or using a device may reset or move hardware, treat it as a physical action.
+- Inspect appropriately fresh, correlated pre/post images and required intermediate
+  evidence for a physical validation claim; a feed URL or an image the agent has
+  not inspected is not validation. Label freshness unknown when it is unproven.
+  Exploratory captures may help investigate without qualifying as such evidence.
+  Camera qualification for validating an outcome is separate from the decision
+  to attempt a move: use the applicable safety procedure and independent operator
+  observations to assess readiness. Do not block a safe-mode test solely because
+  camera freshness is unverified; record any outcome the camera cannot validate.
 - Keep pulse completion, predicted cube state, observed physical agreement and
   camera visibility separate. Hidden, stale or ambiguous required evidence is
   unverified. A shaft observation alone does not prove a layer turn.
@@ -55,10 +85,13 @@ interfaces described in the architecture remain proposed until implemented.
 
 Trigger review for unexpected motion/sticker displacement, slip, binding,
 possible collision, uncertain completion/reset, unknown required pose, profile
-mismatch, missing/stale/occluded required camera evidence, conflicting measurements,
-or any other unresolved doubt affecting a physical action or correctness claim.
-New or changed physical behavior outside commissioned coverage also needs review
-of its concrete diagnostic/commissioning plan before execution.
+mismatch, conflicting measurements, or any other unresolved doubt affecting a
+physical action. Missing or unverified evidence limits the correctness claim; it
+requires review before further action only when that action depends on the missing
+information or an actual physical uncertainty remains. Lack of proven camera
+freshness alone does not prevent observation or an otherwise authorized test.
+Physical behavior outside the coverage of the commissioned safe-mode procedure
+and other authorized scenarios needs review of its concrete plan before execution.
 
 1. Stop dispatching dependent commands. Use only the existing qualified local
    stop/inhibit procedure; AI/video latency is not emergency protection. If no

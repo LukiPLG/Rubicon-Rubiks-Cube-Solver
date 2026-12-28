@@ -1,10 +1,12 @@
 # Pi–Arduino motor interface
 
 The receiver accepts single motor commands and coordinated opposite-face pairs.
-The operator-provided mapping in [the actuator profile](../../config/actuator.rubik-rpi.json)
-remains uncommissioned. Signed angles are driver angles. Clockwise signs are
-unknown. See the [open motor review](../validation/MOTOR_IDENTIFICATION.md)
-before any hardware action.
+The [actuator profile](../../config/actuator.rubik-rpi.json) contains the
+operator-provided mapping and signs. The operator reports that the current
+cube and grippers were physically tested; see the scoped
+[motor review](../validation/MOTOR_IDENTIFICATION.md). Signed angles are
+driver angles. Establish the current state and commissioned scope before any
+hardware action.
 
 ## Offline preview
 
@@ -23,8 +25,7 @@ motor/angle tuples and returns commands with completed pulse execution.
 
 On a commissioned bench, the link owner can be started with an operator terminal.
 Opening the serial port can reset the Uno. Follow the
-[validation workflow](../validation/WORKFLOW.md) and resolve the open review
-before starting it.
+[validation workflow](../validation/WORKFLOW.md) before starting it.
 
 ```sh
 python3 tools/arduino-link.py --socket /path/to/private/link.sock --secure

@@ -6,18 +6,23 @@ It follows the [architecture](README.md), [calibration ownership](PLACEMENT.md),
 [Pi boundaries](RPI_CALIBRATION.md), and [physical risks](CALIBRATION.md).
 
 The repository [working agreement](../../AGENTS.md) and [validation/operator
-review flow](../validation/WORKFLOW.md) govern execution now. Whenever physical
-correctness is uncertain, report it immediately and initiate operator review;
+review flow](../validation/WORKFLOW.md) govern execution now. When unresolved
+physical uncertainty affects an action, report it and initiate operator review;
 stop dependent hardware actions until the review authorizes a concrete next step.
-Independent offline work can continue. The test layers below supply the evidence
-for that flow; they do not override the review gate.
+Independent offline work and non-disruptive exploratory camera observation can
+continue. Unverified freshness limits what an image can prove; it does not by
+itself prevent a safe-mode test or mean that a motion is unsafe. Assess safety
+readiness separately using the applicable procedure and operator observations.
+The test layers below supply evidence for that flow; they do not override the
+review gate.
 
 Use a **hardware-driven development loop**, with the robot connected during most
 sessions and camera observations available to the development agent. Run focused
-software checks before bounded tests of the affected hardware interface. Reserve
-offline development for mathematics, algorithms, replay, and fault exploration.
-Require independent physical observations before
-calling an actuator, scan, or solve hardware-qualified. A passing simulator,
+software checks before bounded tests of the affected hardware interface. Hardware-
+facing code can also be implemented and tested offline before commissioning; keep
+its physical validation pending rather than treating the implementation as
+forbidden. Require independent physical observations before calling an actuator,
+scan, or solve hardware-qualified. A passing simulator,
 `ACK`, `DONE`, legal cube, or final move/inverse sequence establishes a different
 and narrower claim than correct physical execution.
 
@@ -82,7 +87,8 @@ flowchart LR
     G --> H{Physical correctness established?}
     H -->|Yes| J[Record scoped acceptance]
     J --> A
-    H -->|No or uncertain| R[Stop dependent actions and initiate operator review]
+    H -->|Evidence missing| U[Report outcome unverified]
+    H -->|Physical doubt affects next action| R[Stop dependent actions and initiate operator review]
     R --> K[Scoped operator decision, fresh evidence and revalidation]
     K --> H
     G --> I[Offline replay and regression fixtures]
@@ -236,6 +242,14 @@ move fallback and fixed scan capture boundaries.
 
 ### Ground truth and camera freshness
 
+These requirements govern evidence used for commissioning and physical
+validation, not permission to acquire an exploratory image. A snapshot with
+unproven freshness remains useful for inspection when labeled accordingly; it
+does not by itself establish current pose or a physical pass. A qualified camera
+is not a blanket prerequisite for motion: establish the relevant safety
+preconditions by the applicable procedure and available independent observations.
+See the [working procedure](../validation/WORKFLOW.md#1-scope-and-preflight).
+
 Create two complementary datasets:
 
 - **Identity/geometry data:** unique sticker IDs or independently annotated
@@ -328,7 +342,7 @@ The workflow is the same for a person or an AI:
    terminal state through the agent observation interface. Require the result for
    the exact candidate and compatible physical setup before accepting a hardware
    change. If the bench is unexpectedly unavailable, record **hardware pending**.
-5. Whenever physical correctness is uncertain, immediately report it and open an
+5. Whenever unresolved physical uncertainty affects an action, report it and open an
    operator review using the working flow. Stop dependent hardware actions; keep
    independent offline diagnosis/fix preparation going. After a scoped decision
    and fresh evidence resolve the concern, rerun affected validation. Preserve

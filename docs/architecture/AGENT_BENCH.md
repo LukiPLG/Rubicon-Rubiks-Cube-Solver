@@ -6,27 +6,32 @@ a camera feed for validation. This extends the [validation regime](VALIDATION.md
 the controller, camera bridge and tool interfaces below are not implemented.
 
 The [repository working agreement](../../AGENTS.md) and [operator review
-flow](../validation/WORKFLOW.md) apply immediately: whenever hardware correctness
-is uncertain, report it, stop dependent hardware actions and initiate review in
-the current chat. Continue independent offline work while awaiting the specific
-operator observation/decision. Camera access does not remove this review gate.
+flow](../validation/WORKFLOW.md) apply immediately: when unresolved physical
+uncertainty affects an action, report it, stop dependent hardware actions and
+initiate review in the current chat. Continue independent offline work and non-disruptive
+exploratory camera observation while awaiting the operator's decision. A snapshot
+of unverified freshness is not itself a review incident or proof of current state.
 
 ## 1. Normal development loop
 
-Use the actual commissioned robot to answer hardware questions during everyday
-development. Keep mathematics, algorithm exploration, exhaustive properties and
-large fault campaigns offline. A typical iteration is:
+Use the robot and an authorized procedure to answer hardware questions during
+everyday development. The operator-commissioned attended safe-mode procedure
+supports testing motion scripts within its scope. Keep mathematics, algorithm
+exploration, exhaustive properties and large fault campaigns offline. The
+following describes the proposed instrumented bench loop; the existing attended
+procedure does not require the proposed observation interface:
 
 1. Change one behavior and run its focused software checks.
 2. Build/deploy the changed component; record the exact candidate identity.
-3. Acquire the bench and obtain a fresh pre-test observation. Check registered
-   cube/shaft conditions and the commissioned operating envelope.
+3. Acquire the bench and check the required cube/shaft conditions and operating
+   envelope using evidence appropriate to the scenario.
 4. Run a short named scenario with a move/time budget through the bench controller.
 5. Collect settled post-test images, intermediate recording, serial trace and
    deterministic measurements. The agent inspects the actual returned evidence.
 6. Accept the tested behavior only when required evidence establishes it. If
-   physical correctness is uncertain, preserve first-failure evidence and open
-   operator review before dependent diagnostics, recovery or another hardware run.
+   the physical result is uncertain, preserve first-failure evidence and review
+   before any action that depends on resolving that uncertainty. Missing evidence
+   for a claim alone leaves it unverified.
 
 Start with single commands and inspected checkpoints. Expand to short sequences,
 scans and solve/release workflows as each capability is commissioned. Hardware
@@ -88,6 +93,13 @@ inspectable images/recordings. A stream URL by itself does not establish that th
 agent has received or inspected any particular frame. Serve original frames and
 separate annotated overlays through the same owner that manages acquisition;
 observation must not consume buffers or change settings behind the scan client.
+These are proposed evidence-interface requirements, not prerequisites for taking
+a non-disruptive exploratory snapshot with today's camera. Label unproven
+freshness and do not treat such an image alone as proof of a current physical
+condition or validation claim; coordinate access with any active capture. The
+operator's commissioned attended safe-mode procedure can assess moves without
+making camera freshness a blanket precondition; see the
+[working procedure](../validation/WORKFLOW.md#1-scope-and-preflight).
 
 Keep a bounded recording buffer, with pre-command, motion and settled post-command
 segments retained for each scenario. Return checkpoint images immediately; fetch
@@ -131,8 +143,10 @@ outputs separate:
 - **Unverified conditions:** hidden targets, uncertain image freshness, motion
   between frames, or measurements outside the calibrated view.
 
-The agent must report physical doubts and initiate operator review. It can propose
-the next bounded diagnostic test, then execute only within the review's scope.
+The agent must report unresolved physical doubts affecting actions and initiate
+operator review. It can propose the next bounded diagnostic test, then execute
+only within the review's scope. Missing evidence for an outcome is reported as
+unverified; it does not automatically make a separate test unsafe.
 Its statement that a video looks correct should not silently replace a missing
 measurement or certify hidden parts. During initial commissioning, compare its
 assessments and automated visual measurements with labelled cases and attended
