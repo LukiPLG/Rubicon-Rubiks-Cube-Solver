@@ -1,0 +1,16 @@
+{
+  "source": "manual",
+  "status": "COMPLETE_UNVERIFIED",
+  "facelets": {
+    "U": ["DRL", "UUB", "FBR"],
+    "R": ["BLU", "RRL", "RUB"],
+    "F": ["LRD", "DFD", "LFU"],
+    "D": ["FUF", "FDB", "RDU"],
+    "L": ["BRU", "FLL", "FDD"],
+    "B": ["BFL", "UBL", "RBD"]
+  },
+  "problems": {},
+  "evidence": {},
+  "freshness": "UNVERIFIED",
+  "legality_issues": []
+}
