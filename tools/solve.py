@@ -27,11 +27,18 @@ def load_scan(path):
     if scan.get('problems') or scan.get('legality_issues'):
         raise ValueError('scan has unresolved problems or legality issues')
     source = scan.get('source', 'camera')  # Legacy camera results lack this field.
-    if source not in ('manual', 'camera'):
-        raise ValueError('scan source must be manual or camera')
+    if source not in ('manual', 'camera', 'synthetic'):
+        raise ValueError('scan source must be manual, camera or synthetic')
     cube = Cube.from_facelets(facelet_string(scan['facelets']))
     CubeValidator().require_valid(cube)
-    return cube, 'manual' if source == 'manual' else 'camera-initial-state'
+    return cube, 'camera-initial-state' if source == 'camera' else source
+
+
+def describe_move(move):
+    face = {'U': 'up', 'R': 'right', 'F': 'front', 'D': 'down',
+            'L': 'left', 'B': 'back'}[move.face.value]
+    turn = {1: '90° clockwise', 2: '180°', 3: '90° counterclockwise'}[move.quarter_turns]
+    return f'{move} ({face} face, {turn}, viewed from outside the face)'
 
 
 def execute_attended(cube, moves, transmitter, controller, record, accept, safe_mode):
@@ -53,7 +60,7 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
         record({'event': 'move_requested', 'index': index, 'move': str(move),
                 'command': command, 'predicted_before': predicted.to_facelets(),
                 'predicted_after': next_predicted.to_facelets()})
-        print(f'Next turn {index}/{len(moves)}: {move} (notation viewed from outside the face)', flush=True)
+        print(f'Intended move {index}/{len(moves)}: {describe_move(move)}', flush=True)
 
         def accept_turn(completed_command):
             record({'event': 'pulse_completed', 'index': index, 'move': str(move),
@@ -125,8 +132,9 @@ def run(args, cube, solution):
                 'working_tree': git('status', '--porcelain', '--untracked-files=all'),
                 'preflight': 'operator confirmed', 'physical_status': 'HARDWARE_PENDING'})
         def accept(move, predicted):
+            print(f'Pulse complete; inspect intended move: {describe_move(move)}', flush=True)
             print('Predicted facelets after turn:', predicted.to_facelets(), flush=True)
-            return ask_yes(f'Inspect {move}, its layer endpoint and clearance. Type yes only if the expected physical result is established: ')
+            return ask_yes('Inspect the layer endpoint and clearance. Type yes only if the expected physical result is established: ')
         try:
             with open_serial(port) as controller:
                 execute_attended(cube, solution, transmitter, controller, record, accept, args.safe)
@@ -159,6 +167,8 @@ def main(argv=None):
         cube, source = load_scan(args.scan)
         if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
             raise ValueError('scan file changed while loading')
+        if run_requested and source == 'synthetic':
+            raise ValueError('synthetic scans are for offline preview only')
         if run_requested and source != 'manual':
             raise ValueError('normal scan result describes the pre-scan cube; it cannot be executed directly')
         solution = RubiksSolver().plan(cube)
