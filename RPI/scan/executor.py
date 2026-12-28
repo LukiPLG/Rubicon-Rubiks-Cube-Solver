@@ -6,7 +6,11 @@ invocation and provide durable evidence storage and independent observations.
 from dataclasses import dataclass
 import sys
 
+from RPI.domain import Cube
 from RPI.domain.moves import LogicalMove
+from RPI.domain.permutations import permute
+from RPI.scan.reconstruct import reconstruct
+from RPI.scan.facelet_format import facelet_string
 
 
 class ReviewRequired(RuntimeError):
@@ -28,10 +32,83 @@ class CaptureEvidence:
     observations: dict
 
 
-def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
-    """Sequence one scan using commissioned adapters, stopping at first doubt.
+@dataclass(frozen=True)
+class OperatorStateCheck:
+    accepted: bool
+    checkpoint_id: str
 
-    ``bench.preflight(plan)`` checks commissioning, registration and ownership;
+
+def restoration_moves(plan):
+    """Validate the complete scan/restoration permutation before any motion."""
+    state = tuple(range(54))
+    for step in plan['steps']:
+        for entry in step['moves_before_capture']:
+            state = permute(state, LogicalMove(entry['face'], entry['quarter_turns']))
+    moves = tuple(LogicalMove(entry['face'], entry['quarter_turns'])
+                  for entry in plan['restore_moves'])
+    for move in moves:
+        state = permute(state, move)
+    if state != tuple(range(54)):
+        raise ValueError('restoration moves do not restore the scan permutation')
+    return moves
+
+
+def execute_scan_and_restore(plan, bench, record, centers, *, safe=False, initial_check=None):
+    """Scan then restore only while the operator reports the state is known.
+
+    Operator checks are not camera evidence or a physical validation claim.
+    Never restore after an error or disagreement.
+    """
+    moves = restoration_moves(plan)
+    bench.preflight_restoration(plan)
+    if initial_check is None:
+        initial_check = bench.capture_initial_state()
+    _require_state_check(initial_check, record, 'initial_state_check')
+    observations = execute_scan(plan, bench, record, safe=safe, assume_fresh=True)
+    result = reconstruct(plan, observations, centers)
+    record({'event': 'reconstruction', 'status': result['status'],
+            'problems': result['problems'], 'legality_issues': result.get('legality_issues')})
+    if result['status'] != 'COMPLETE_UNVERIFIED':
+        raise ReviewRequired('scan reconstruction is incomplete or invalid; restoration blocked')
+    initial = Cube.from_facelets(facelet_string(result['facelets']))
+    predicted = initial
+    for step in plan['steps']:
+        for entry in step['moves_before_capture']:
+            predicted = predicted.turn(LogicalMove(entry['face'], entry['quarter_turns']))
+    scan_end = bench.verify_scan_end(predicted)
+    _require_state_check(scan_end, record, 'scan_end_check')
+    for index, move in enumerate(moves, 1):
+        record({'event': 'restore_move_requested', 'index': index, 'move': str(move), 'safe': safe})
+        if safe:
+            angle = {1: 90, 2: 180, 3: -90}[move.quarter_turns]
+            print(f'Intended restoration move {index}/{len(moves)}: {move} ({angle:+d}°)',
+                  file=sys.stderr, flush=True)
+        evidence = bench.rotate(move, safe=safe)
+        if not isinstance(evidence, MoveEvidence):
+            raise ReviewRequired('missing correlated restoration move evidence')
+        record({'event': 'restore_move_observed', 'index': index, 'move': str(move),
+                'completed': evidence.completed, 'physical_agreement': evidence.physical_agreement,
+                'evidence_id': evidence.evidence_id})
+        if evidence.completed is not True or evidence.physical_agreement is not True or not evidence.evidence_id:
+            raise ReviewRequired('restoration completion or physical agreement is unverified')
+    verification = bench.verify_restoration(initial)
+    _require_state_check(verification, record, 'restoration_check')
+    return result
+
+
+def _require_state_check(check, record, event):
+    if not isinstance(check, OperatorStateCheck):
+        raise ReviewRequired('missing operator physical state check')
+    record({'event': event, 'accepted': check.accepted,
+            'checkpoint_id': check.checkpoint_id, 'source': 'OPERATOR_OBSERVATION'})
+    if check.accepted is not True or not check.checkpoint_id:
+        raise ReviewRequired('physical state is uncertain; operator review required')
+
+
+def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
+    """Sequence one attended scan, stopping at first doubt.
+
+    ``bench.preflight(plan)`` checks the adapter configuration;
     ``bench.capture(step)`` returns CaptureEvidence; ``bench.rotate(move, safe=safe)`` is blocking and returns MoveEvidence.
     Safe mode prints the intended move; independently established physical
     agreement is always required. Evidence

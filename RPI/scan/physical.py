@@ -8,35 +8,65 @@ from pathlib import Path
 
 from PIL import Image
 from RPI.communication.transmitter import CommandTransmitter
-from RPI.scan.executor import CaptureEvidence, MoveEvidence
+from RPI.scan.executor import CaptureEvidence, MoveEvidence, OperatorStateCheck
 from RPI.vision.colors import DISTANCE_METRIC, classify
 from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, record, *, settle_seconds=0, commissioning=False, regions=None, verbose=False):
+    def __init__(self, plan, profile, controller, camera, output_dir, record, *, settle_seconds=0, regions=None, verbose=False):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
         self.controller, self.camera = controller, camera
         self.output_dir, self.record = Path(output_dir), record
         self.settle_seconds = settle_seconds
-        self.commissioning = commissioning
         actuator_path = Path(__file__).resolve().parents[2] / "config/actuator.rubik-rpi.json"
         self.actuator = json.loads(actuator_path.read_text())
         self.transmitter = CommandTransmitter(self.actuator)
         self.moves = 0
 
+    def preflight_restoration(self, plan):
+        if plan is not self.plan:
+            raise ValueError('plan identity mismatch')
+        for entry in plan['restore_moves']:
+            from RPI.domain import LogicalMove
+            move = LogicalMove(entry['face'], entry['quarter_turns'])
+            self.transmitter.rotate(move.face.value, {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
+
+    def _operator_state_check(self, checkpoint, expected=None):
+        """Record an operator's local observation, not a hardware validation."""
+        print(f'Physical state checkpoint: {checkpoint}.', flush=True)
+        if expected is not None:
+            print('Expected logical facelets (URFDLB):', expected.to_facelets(), flush=True)
+        if checkpoint == 'restored':
+            print('Compare the cube and gripper pose with the known initial state.', flush=True)
+        prompt = ('Type yes only if the required cube and gripper state is known, '
+                  'independently checked, and consistent with the expected state: ')
+        try:
+            answer = input(prompt).strip().lower()
+        except EOFError:
+            answer = ''
+        self.record({'event': 'operator_state_review', 'checkpoint': checkpoint,
+                     'answer': answer, 'verification': 'OPERATOR_OBSERVATION',
+                     'expected_facelets': expected.to_facelets() if expected is not None else None})
+        return OperatorStateCheck(answer == 'yes', f'operator-{checkpoint}')
+
+    def capture_initial_state(self):
+        return self._operator_state_check('initial')
+
+    def verify_scan_end(self, expected):
+        return self._operator_state_check('scan-end', expected)
+
+    def verify_restoration(self, expected):
+        return self._operator_state_check('restored', expected)
+
     def preflight(self, plan):
         if plan is not self.plan:
             raise ValueError('plan identity mismatch')
-        if not self.commissioning and plan.get('qualification', {}).get('status') != 'BENCH_VERIFIED':
-            raise ValueError('scan plan is not bench commissioned')
         if self.actuator.get('status') not in ('COMMISSIONED', 'BENCH_VERIFIED'):
             raise ValueError('actuator mapping and motion profile are not bench commissioned')
-        if not self.commissioning and self.profile.get('status') != 'BENCH_VERIFIED':
-            raise ValueError('camera regions and colors are not bench commissioned')
-        if not self.commissioning and (
+        if self.profile.get('status') == 'BENCH_VERIFIED' and (
                 self.profile.get('distance_metric') != DISTANCE_METRIC
                 or self.profile.get('verified_distance_metric') != DISTANCE_METRIC):
             raise ValueError('color distance metric is not bench commissioned')

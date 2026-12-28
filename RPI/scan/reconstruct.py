@@ -7,6 +7,7 @@ from RPI.domain.face import FaceletIndex
 from RPI.domain.moves import LogicalMove
 from RPI.domain.permutations import permute
 from RPI.domain.validation import CubeValidator
+from RPI.scan.facelet_format import facelet_grids
 
 
 def reconstruct(plan, observations, face_colors):
@@ -62,14 +63,14 @@ def reconstruct(plan, observations, face_colors):
             labels.append('?')
         else:
             labels.append(inverse_colors[colors.pop()])
-    result = {'status': 'INCOMPLETE' if problems else 'COMPLETE_UNVERIFIED',
+    result = {'source': 'camera', 'status': 'INCOMPLETE' if problems else 'COMPLETE_UNVERIFIED',
               'facelets': None, 'problems': problems,
               'evidence': {str(FaceletIndex(i)): items for i, items in evidence.items() if items},
               'freshness': 'UNVERIFIED'}
     if not problems:
         cube = Cube.from_facelets(''.join(labels))
         validation = CubeValidator().validate(cube)
-        result['facelets'] = cube.to_facelets()
+        result['facelets'] = facelet_grids(cube.to_facelets())
         result['legality_issues'] = [dict(code=i.code, message=i.message) for i in validation.issues]
         if not validation.valid:
             result['status'] = 'INVALID'
