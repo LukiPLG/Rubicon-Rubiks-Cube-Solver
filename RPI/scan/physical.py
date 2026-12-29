@@ -14,10 +14,11 @@ from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, record, *, settle_seconds=0, regions=None, verbose=False):
+    def __init__(self, plan, profile, controller, camera, output_dir, record, *, settle_seconds=0, regions=None, verbose=False, ask=None):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
+        self.ask = ask if ask is not None else lambda prompt: input(prompt)
         self.controller, self.camera = controller, camera
         self.output_dir, self.record = Path(output_dir), record
         self.settle_seconds = settle_seconds
@@ -44,7 +45,7 @@ class PhysicalBench:
         prompt = ('Type yes only if the required cube and gripper state is known, '
                   'independently checked, and consistent with the expected state: ')
         try:
-            answer = input(prompt).strip().lower()
+            answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
         self.record({'event': 'operator_state_review', 'checkpoint': checkpoint,
@@ -79,10 +80,10 @@ class PhysicalBench:
                                           preview=True)
         evidence_id = f'operator-turn-{self.moves:03d}'
         def accept(_command):
-            print(f'Inspect the {move} turn independently, including the layer endpoint and clearance. '
-                  'Type yes only if the expected physical result is established: ', end='', flush=True)
+            prompt = (f'Inspect the {move} turn independently, including the layer endpoint and clearance. '
+                      'Type yes only if the expected physical result is established: ')
             try:
-                answer = input().strip().lower()
+                answer = self.ask(prompt).strip().lower()
             except EOFError:
                 answer = ''
             self.record({'event': 'operator_turn_review', 'move': str(move), 'answer': answer,
@@ -107,10 +108,10 @@ class PhysicalBench:
             observations = classify(image, self.profile, self.regions, verbose=self.verbose)
         self.record({'event': 'color_classification', 'step': step, 'image': str(path),
                      'observations': observations})
-        print(f'Inspect {path} and its sample regions. Are all required patches visible and usable? '
-              'Type yes only if verified: ', end='', flush=True)
+        prompt = (f'Inspect {path} and its sample regions. Are all required patches visible and usable? '
+                  'Type yes only if verified: ')
         try:
-            answer = input().strip().lower()
+            answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
         self.record({'event': 'operator_image_review', 'image': str(path), 'answer': answer})

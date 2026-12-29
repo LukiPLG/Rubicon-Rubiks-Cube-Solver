@@ -93,7 +93,7 @@ def resolve_ports(camera_override=None, motor_override=None):
             motor_override if motor_override is not None else motor_port())
 
 
-def run_scan(args, plan):
+def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
     # All checks before opening either device. The plan/profile gates must not be
     # satisfied by changing status fields without the corresponding evidence.
     sys.path.insert(0, str(ROOT))
@@ -119,16 +119,18 @@ def run_scan(args, plan):
     color_names = set(next(iter(profile['facelet_references'].values())))
     if color_names != set(centers.values()):
         raise ValueError('profile colors must match registered center colors')
+    bench_options = {'settle_seconds': args.settle_seconds, 'regions': regions, 'verbose': args.verbose}
+    if ask is not None:
+        bench_options['ask'] = ask
     bench = PhysicalBench(plan, profile, None, None, args.output_dir, lambda event: None,
-                          settle_seconds=args.settle_seconds,
-                          regions=regions, verbose=args.verbose)
+                          **bench_options)
     bench.preflight(plan)
     if profile.get('status') == 'BENCH_VERIFIED':
         region_hash = hashlib.sha256(regions_path.read_bytes()).hexdigest()
         if profile.get('verified_regions_sha256') != region_hash:
             raise ValueError('region configuration does not match the commissioned color profile')
     bench.preflight_restoration(plan)
-    if not sys.stdin.isatty():
+    if ask is None and not sys.stdin.isatty():
         raise ValueError('hardware scan requires an attended operator terminal')
     print('Attended experimental scan:', plan['plan_id'], flush=True)
     print('Evidence directory:', args.output_dir, flush=True)
@@ -142,7 +144,7 @@ def run_scan(args, plan):
           'registered starting pose, clearance and independent operator observations. '
           'Stop if anything is uncertain. '
           'Type yes to begin: ', end='', flush=True)
-    if input().strip().lower() != 'yes':
+    if (ask or input)('').strip().lower() != 'yes':
         raise ValueError('operator did not authorize the bounded scan')
     camera_device, motor_device = resolve_ports(args.camera_port, args.motor_port)
     args.output_dir.mkdir(parents=False, exist_ok=False)
@@ -187,16 +189,28 @@ def run_scan(args, plan):
             # open_serial holds the cooperative bench lock throughout both device sessions.
             with open_serial(motor_device) as controller:
                 with serial.Serial(camera_device, BAUD_RATE, timeout=15, write_timeout=15, exclusive=True) as camera:
+                    if wrap_controller is not None:
+                        controller = wrap_controller(controller)
                     bench.controller, bench.camera = controller, camera
+                    # The first check precedes opening serial (which may reset the Uno).
+                    # Recheck under the held bench lock before any commanded movement.
+                    initial_check = bench.capture_initial_state()
+                    if initial_check.accepted is not True or not initial_check.checkpoint_id:
+                        raise RuntimeError('locked initial physical state is uncertain; operator review required')
                     result = execute_scan_and_restore(plan, bench, record, centers, safe=args.safe,
                                                       initial_check=initial_check)
-            result['status_physical'] = 'HARDWARE_PENDING'
-            result['bench_state'] = 'operator accepted restoration; physical validation pending'
-            with (args.output_dir / 'result.json').open('x') as output:
-                json.dump(result, output, indent=2)
-                output.write('\n')
-            record({'event': 'scan_completed', 'status': result['status'],
-                    'freshness': result['freshness'], 'restoration': 'operator accepted; physically unvalidated'})
+                    result['status_physical'] = 'HARDWARE_PENDING'
+                    result['bench_state'] = 'operator accepted restoration; physical validation pending'
+                    result_path = args.output_dir / 'result.json'
+                    with result_path.open('x') as output:
+                        json.dump(result, output, indent=2)
+                        output.write('\n')
+                        output.flush()
+                        os.fsync(output.fileno())
+                    record({'event': 'scan_completed', 'status': result['status'],
+                            'freshness': result['freshness'], 'restoration': 'operator accepted; physically unvalidated'})
+                    if after_scan is not None:
+                        after_scan(result_path, controller, bench, record)
             print(json.dumps(result, indent=2))
             return 0 if result['status'] == 'COMPLETE_UNVERIFIED' else 1
         except BaseException as exc:

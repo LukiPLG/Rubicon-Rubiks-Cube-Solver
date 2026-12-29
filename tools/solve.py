@@ -27,8 +27,8 @@ def load_scan(path):
     if scan.get('problems') or scan.get('legality_issues'):
         raise ValueError('scan has unresolved problems or legality issues')
     source = scan.get('source', 'camera')  # Legacy camera results lack this field.
-    if source not in ('manual', 'camera', 'synthetic'):
-        raise ValueError('scan source must be manual, camera or synthetic')
+    if source not in ('manual', 'camera'):
+        raise ValueError('scan source must be manual or camera')
     cube = Cube.from_facelets(facelet_string(scan['facelets']))
     CubeValidator().require_valid(cube)
     return cube, 'camera-initial-state' if source == 'camera' else source
@@ -51,6 +51,8 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
         raise ValueError('move sequence does not solve the supplied cube')
     if not callable(record) or not callable(accept):
         raise TypeError('durable record and physical acceptance callbacks are required')
+    if safe_mode is not True:
+        raise ValueError('attended solve requires safe mode and physical acceptance')
     commands = [transmitter.rotate(move.face.value,
                 {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
                 for move in moves]
@@ -103,6 +105,12 @@ def run(args, cube, solution):
     print('Run directory:', args.output_dir, flush=True)
     if not ask_yes('Type yes to confirm the reviewed preconditions and begin: '):
         raise ValueError('operator did not confirm preflight; no device was opened')
+    if getattr(args, 'scan_source', None) == 'camera-initial-state':
+        print('The camera result describes the pre-scan cube; restoration and subsequent handling '
+              'are not established by this file.', flush=True)
+        if not ask_yes('Independently verify that the present cube and gripper state matches the '
+                       'displayed scan and required pose. Type yes to confirm: '):
+            raise ValueError('current physical state not established; no device was opened')
     if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
         raise ValueError('scan file changed after planning; no device was opened')
     if actuator_path.read_bytes() != actuator_bytes:
@@ -130,13 +138,25 @@ def run(args, cube, solution):
                 'input_and_source_sha256': {str(p): sha(p) for p in paths},
                 'git_commit': git('rev-parse', 'HEAD'),
                 'working_tree': git('status', '--porcelain', '--untracked-files=all'),
-                'preflight': 'operator confirmed', 'physical_status': 'HARDWARE_PENDING'})
+                'preflight': 'operator confirmed', 'scan_source': getattr(args, 'scan_source', None),
+                'camera_state_confirmation': 'operator confirmed' if getattr(args, 'scan_source', None) == 'camera-initial-state' else None,
+                'physical_status': 'HARDWARE_PENDING'})
         def accept(move, predicted):
             print(f'Pulse complete; inspect intended move: {describe_move(move)}', flush=True)
             print('Predicted facelets after turn:', predicted.to_facelets(), flush=True)
             return ask_yes('Inspect the layer endpoint and clearance. Type yes only if the expected physical result is established: ')
         try:
             with open_serial(port) as controller:
+                if getattr(args, 'scan_source', None) == 'camera-initial-state':
+                    confirmed = ask_yes('With bench ownership held, recheck that the present cube and '
+                                        'gripper state matches the camera scan and required pose. '
+                                        'Type yes to confirm: ')
+                    record({'event': 'locked_camera_state_check', 'accepted': confirmed,
+                            'source': 'OPERATOR_OBSERVATION'})
+                    if not confirmed:
+                        raise ValueError('locked camera state not established; review required')
+                    if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
+                        raise ValueError('scan file changed after planning; no motion sent')
                 execute_attended(cube, solution, transmitter, controller, record, accept, args.safe)
             record({'event': 'sequence_completed', 'physical_status': 'HARDWARE_PENDING',
                     'gripper_release': 'not attempted'})
@@ -165,12 +185,11 @@ def main(argv=None):
     try:
         args.scan_sha256 = hashlib.sha256(args.scan.read_bytes()).hexdigest()
         cube, source = load_scan(args.scan)
+        args.scan_source = source
         if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
             raise ValueError('scan file changed while loading')
         if run_requested and source == 'synthetic':
             raise ValueError('synthetic scans are for offline preview only')
-        if run_requested and source != 'manual':
-            raise ValueError('normal scan result describes the pre-scan cube; it cannot be executed directly')
         solution = RubiksSolver().plan(cube)
         print('Input facelets:', cube.to_facelets())
         print('Solution:', str(solution) or '(already solved)')
@@ -178,6 +197,8 @@ def main(argv=None):
         if source == 'camera-initial-state':
             print('Camera result describes the pre-scan state; the cube may not be restored.')
         if run_requested and solution:
+            if not args.safe:
+                raise ValueError('hardware solve requires --safe')
             run(args, cube, solution)
         elif run_requested:
             print('No moves required; no device opened. Physical state is unverified.')

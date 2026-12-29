@@ -1,0 +1,15 @@
+{
+  "source": "manual",
+  "status": "INCOMPLETE",
+  "facelets": {
+    "U": ["DFR", "DUB", "UDF"],
+    "R": ["LUD", "FRD", "RLR"],
+    "F": ["RFU", "BFU", "URF"],
+    "D": ["LUD", "RDF", "LUB"],
+    "L": ["LLF", "DLL", "BBB"],
+    "B": ["BRF", "RBB", "ULD"]
+  },
+  "problems": {},
+  "evidence": {},
+  "freshness": "UNVERIFIED"
+}

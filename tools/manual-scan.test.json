@@ -1,0 +1,40 @@
+{
+  "source": "manual",
+  "status": "COMPLETE_UNVERIFIED",
+  "facelets": {
+    "U": [
+      "DRB",
+      "DUL",
+      "UDR"
+    ],
+    "R": [
+      "FUD",
+      "RRD",
+      "BFB"
+    ],
+    "F": [
+      "BRU",
+      "LFU",
+      "UBR"
+    ],
+    "D": [
+      "FUD",
+      "BDR",
+      "FUL"
+    ],
+    "L": [
+      "FFR",
+      "DLF",
+      "LLL"
+    ],
+    "B": [
+      "LBR",
+      "BBL",
+      "UFD"
+    ]
+  },
+  "problems": {},
+  "evidence": {},
+  "freshness": "UNVERIFIED",
+  "notes": "Hypothetical four-center cycle. Non-center sticker colors preserved. Offline preview only; physical centers have not been verified or changed."
+}

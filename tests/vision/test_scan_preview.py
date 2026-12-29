@@ -219,7 +219,7 @@ class PreviewTest(unittest.TestCase):
                 self.assertEqual(run_scan(args, plan), 0)
             result = json.loads((args.output_dir / 'result.json').read_text())
             self.assertEqual(result['status_physical'], 'HARDWARE_PENDING')
-            self.assertEqual(calls, ['baseline', 'open-device', 'open-device', 'scan-and-restore'])
+            self.assertEqual(calls, ['baseline', 'open-device', 'open-device', 'baseline', 'scan-and-restore'])
 
     def test_preview_accepts_verbose_switch(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--output-dir', '/tmp/preview-only', '-v'],

@@ -1,5 +1,7 @@
 import importlib.util
+import io
 import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import subprocess
 import sys
@@ -93,17 +95,33 @@ class ManualScanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('requires an attended operator terminal', result.stderr)
 
-    def test_camera_result_is_offline_only(self):
+    def test_camera_result_requires_explicit_current_state_confirmation(self):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
         self.write({'status': 'COMPLETE_UNVERIFIED', 'facelets': cube.to_facelets()})
         self.assertEqual(manual.load_scan(self.path), (cube, 'camera-initial-state'))
-        result = subprocess.run([sys.executable, str(ROOT / 'tools/solve.py'),
-                                 str(self.path), '--safe'], capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('pre-scan cube', result.stderr)
+        fake_solver = types.SimpleNamespace(solve=lambda facelets, max_depth: "U'")
+        with patch.dict(sys.modules, {'kociemba': fake_solver}), \
+             patch.object(sys, 'stdin', types.SimpleNamespace(isatty=lambda: True)), \
+             patch('builtins.input', side_effect=['yes', 'no']), \
+             patch('RPI.communication.transmitter.open_serial') as opened:
+            with self.assertRaises(SystemExit):
+                manual.main([str(self.path), '--safe'])
+        opened.assert_not_called()
         self.write({'status': 'INCOMPLETE', 'facelets': cube.to_facelets()})
         with self.assertRaises(ValueError):
             manual.load_scan(self.path)
+
+    def test_synthetic_scan_is_offline_only(self):
+        scan = rows(Cube.solved())
+        scan['source'] = 'synthetic'
+        self.write(scan)
+        self.assertEqual(manual.load_scan(self.path), (Cube.solved(), 'synthetic'))
+        with patch.object(manual, 'run') as run:
+            self.assertEqual(manual.main([str(self.path), '--preview']), 0)
+            with self.assertRaises(SystemExit) as exc:
+                manual.main([str(self.path), '--safe'])
+        self.assertEqual(exc.exception.code, 2)
+        run.assert_not_called()
 
     def test_removed_flags_are_rejected(self):
         for flag in ('--execute', '--commissioning'):
@@ -224,6 +242,26 @@ class ManualScanTests(unittest.TestCase):
         self.assertEqual(observed[0][1], cube.apply(MoveSequence.parse("R'")))
         self.assertTrue(result.is_solved)
         self.assertEqual(sum(event['event'] == 'operator_turn_review' for event in events), 2)
+
+    def test_intended_move_is_printed_before_dispatch(self):
+        cube = Cube.solved().apply(MoveSequence.parse('R'))
+        output = io.StringIO()
+
+        class FakeController:
+            def send_batch(self, batch, *, safe, accept):
+                self_output = output.getvalue()
+                if "Intended move 1/1: R' (right face, 90° counterclockwise" not in self_output:
+                    raise AssertionError('intended move must be printed before dispatch')
+                if not safe or not accept(batch[0]):
+                    raise AssertionError('safe checkpoint required')
+
+        with redirect_stdout(output):
+            manual.execute_attended(cube, MoveSequence.parse("R'"), CommandTransmitter(),
+                                    FakeController(), lambda event: None,
+                                    lambda move, predicted: True, True)
+        from RPI.domain import LogicalMove
+        self.assertIn('90° clockwise', manual.describe_move(LogicalMove.parse('F')))
+        self.assertIn('180°', manual.describe_move(LogicalMove.parse('U2')))
 
     def test_attended_solver_rejects_bad_plan_before_dispatch(self):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
