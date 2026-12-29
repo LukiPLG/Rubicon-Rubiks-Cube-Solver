@@ -1,8 +1,8 @@
 {
   "U": "white",
-  "R": "orange",
-  "F": "blue",
+  "R": "blue",
+  "F": "red",
   "D": "yellow",
-  "L": "red",
-  "B": "green"
+  "L": "green",
+  "B": "orange"
 }
