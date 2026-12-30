@@ -4,9 +4,9 @@
 // ---------------- COLOR DETECTION TUNING ----------------
 // Starting points only: tune under the final, stable lighting and recalibrate
 // color profiles after changing them. Values and effective ranges are sensor-specific.
-constexpr int CAMERA_EXPOSURE = 200;   // Manual sensor exposure; lower if clipped.
+constexpr int CAMERA_EXPOSURE = 15;   // Manual sensor exposure; lower if clipped.
 constexpr int CAMERA_GAIN = 1;         // Manual sensor gain; increase if too dark.
-constexpr int CAMERA_WB_MODE = 3;      // Fixed preset: 1 sunny, 2 cloudy, 3 office, 4 home.
+constexpr int CAMERA_WB_MODE = 2;      // Fixed preset: 1 sunny, 2 cloudy, 3 office, 4 home.
 constexpr int CAMERA_BRIGHTNESS = 0;   // Common range -2..2.
 constexpr int CAMERA_CONTRAST = 0;     // Common range -2..2.
 constexpr int CAMERA_SATURATION = 0;   // Common range -2..2.
