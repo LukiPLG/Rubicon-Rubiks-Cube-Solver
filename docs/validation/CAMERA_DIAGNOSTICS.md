@@ -15,6 +15,51 @@ responds to `CAPTURE` with `IMG <length>` and JPEG bytes. The older Flask demo
 in the same asset directory opens a hard-coded port at startup and has its own
 protocol implementation. Avoid running it alongside these tools.
 
+## Exposure and color tuning
+
+The sketch's `CAMERA_*` constants are starting values, not a calibrated profile.
+It reapplies fixed exposure, gain and a white-balance preset after every sensor
+initialization; automatic exposure, secondary exposure control and automatic
+gain are disabled. The fixed preset prevents automatic white-balance changes on
+supported sensors. The sensor driver can clamp values, and numeric exposure and
+gain units depend on the sensor, so evaluate actual images rather than assuming
+the constants imply a particular shutter time or brightness. A rejected setting
+causes `CAPTURE_ERROR` instead of returning an image with unknown settings.
+
+Keep illumination, camera and cube geometry fixed. Under the attended review
+procedure below, capture several raw images of the same stationary scene over
+time, including white and colored stickers. Reduce `CAMERA_EXPOSURE` if whites
+clip; increase it if images are too dark, then adjust `CAMERA_GAIN` if needed.
+Select the fixed white-balance preset that best matches the lighting. Rebuild
+after edits and compare the unnormalized images, including highlight clipping and
+color consistency. Capture fresh labeled examples and recalibrate the color
+profile after changing settings or lighting. These settings cannot prevent
+overexposure from changing illumination or establish image freshness.
+
+## Build and flash
+
+Install `arduino-cli` and the Espressif `esp32:esp32` Arduino board package on
+the host where the camera is connected. The script defaults to the XIAO ESP32S3
+board, OPI PSRAM and hardware USB CDC; `--fqbn` overrides the board and options
+if the installed package or hardware differs. Build without accessing hardware:
+
+```sh
+tools/flash-esp32-camera.sh --compile-only
+```
+
+Flashing resets the ESP32. First resolve the existing camera review below and
+complete the workflow preflight, confirm the verified camera port and local
+motion exclusion, and coordinate camera access. Then run on the bench host:
+
+```sh
+tools/flash-esp32-camera.sh --port /dev/serial/by-id/VERIFIED_CAMERA_ID
+```
+
+The script compiles into a temporary directory, then obtains the same host-local
+cooperative bench lock used by the camera and motor tools for the upload. The
+lock does not protect against nonparticipating programs or inhibit motion. It
+does not identify the device or resolve an open review.
+
 ## Offline analysis
 
 From the repository root, install the optional dependencies in a virtual environment.

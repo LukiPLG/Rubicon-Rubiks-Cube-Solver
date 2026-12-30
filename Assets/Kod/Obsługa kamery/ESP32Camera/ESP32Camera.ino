@@ -1,6 +1,18 @@
 
 #include "esp_camera.h"
 
+// ---------------- COLOR DETECTION TUNING ----------------
+// Starting points only: tune under the final, stable lighting and recalibrate
+// color profiles after changing them. Values and effective ranges are sensor-specific.
+constexpr int CAMERA_EXPOSURE = 200;   // Manual sensor exposure; lower if clipped.
+constexpr int CAMERA_GAIN = 1;         // Manual sensor gain; increase if too dark.
+constexpr int CAMERA_WB_MODE = 3;      // Fixed preset: 1 sunny, 2 cloudy, 3 office, 4 home.
+constexpr int CAMERA_BRIGHTNESS = 0;   // Common range -2..2.
+constexpr int CAMERA_CONTRAST = 0;     // Common range -2..2.
+constexpr int CAMERA_SATURATION = 0;   // Common range -2..2.
+static_assert(CAMERA_WB_MODE >= 1 && CAMERA_WB_MODE <= 4,
+              "Choose a fixed white balance preset (1..4)");
+
 // ---------------- CAMERA PINS ----------------
 
 #define PWDN_GPIO_NUM     -1
@@ -71,6 +83,25 @@ bool startCamera() {
 
     if (err != ESP_OK) {
         Serial.printf("[CAMERA] Init error: 0x%x\n", err);
+        return false;
+    }
+
+    // esp_camera_deinit() resets these settings after every capture. Apply them
+    // before acquiring a frame, and fail closed if a sensor rejects a setting.
+    sensor_t *sensor = esp_camera_sensor_get();
+    if (!sensor ||
+        sensor->set_exposure_ctrl(sensor, 0) != 0 ||
+        sensor->set_aec2(sensor, 0) != 0 ||
+        sensor->set_aec_value(sensor, CAMERA_EXPOSURE) != 0 ||
+        sensor->set_gain_ctrl(sensor, 0) != 0 ||
+        sensor->set_agc_gain(sensor, CAMERA_GAIN) != 0 ||
+        sensor->set_whitebal(sensor, 1) != 0 ||
+        sensor->set_awb_gain(sensor, 1) != 0 ||
+        sensor->set_wb_mode(sensor, CAMERA_WB_MODE) != 0 ||
+        sensor->set_brightness(sensor, CAMERA_BRIGHTNESS) != 0 ||
+        sensor->set_contrast(sensor, CAMERA_CONTRAST) != 0 ||
+        sensor->set_saturation(sensor, CAMERA_SATURATION) != 0) {
+        esp_camera_deinit();
         return false;
     }
 
