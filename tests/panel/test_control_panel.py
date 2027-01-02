@@ -13,9 +13,12 @@ from tools import control_panel as panel
 
 
 class FakePanel:
-    def __init__(self, answers):
+    def __init__(self, answers, safe=True):
         self.answers = iter(answers)
         self.prompts = []
+        self.enabled = safe
+    def safe(self):
+        return self.enabled
     def ask(self, prompt):
         self.prompts.append(prompt)
         return next(self.answers)
@@ -46,7 +49,7 @@ class PanelTest(unittest.TestCase):
         class Link:
             def send_batch(self, commands, *, safe, accept):
                 state.append(('send', commands, safe))
-                if not accept(commands[0]):
+                if safe and not accept(commands[0]):
                     raise TurnNotAccepted('rejected', commands, commands[0])
         def run(args, plan, *, ask, after_scan, wrap_controller):
             state.append('scan_restored')
@@ -104,48 +107,135 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(inputs.poll()[0], {18})
         self.assertEqual(inputs.poll()[0], set())
 
+    def test_checkpoint_waits_for_s1_and_ignores_encoder(self):
+        class Inputs:
+            armed = {18: True, 22: True}
+            events = iter([({22}, 0), (set(), 0), ({18}, 0)])
+            def poll(self):
+                return next(self.events)
+        ui = panel.Panel.__new__(panel.Panel)
+        ui.inputs = Inputs()
+        ui.controls_unchanged = lambda: True
+        ui.display = lambda *args: None
+        with patch.object(panel.time, 'sleep'):
+            self.assertEqual(ui.ask('Check turn'), 'yes')
+
     def test_motor_preflight_rejection_does_not_open_port(self):
         with patch.object(panel, 'open_serial') as opened:
             with self.assertRaises(RuntimeError):
                 panel.motor_test(self.args, FakePanel(['no']), 'U', 90)
         opened.assert_not_called()
 
-    def test_guard_blocks_changed_or_unsafe_switch_before_dispatch(self):
+    def test_motor_safe_off_still_requires_post_turn_acceptance(self):
+        from unittest.mock import MagicMock
+        ui = FakePanel(['yes', 'no'], safe=False)
+        ui.controls_unchanged = lambda: True
+        controller = MagicMock()
+        with patch.object(panel, 'open_serial') as opened:
+            opened.return_value.__enter__.return_value = controller
+            with self.assertRaisesRegex(RuntimeError, 'not accepted'):
+                panel.motor_test(self.args, ui, 'U', 90)
+        controller.send_batch.assert_called_once()
+        self.assertFalse(controller.send_batch.call_args.kwargs['safe'])
+        self.assertEqual(len(ui.prompts), 2)
+
+    def test_guard_blocks_changed_switch_or_inconsistent_safe_mode(self):
         class Switches:
-            expected_mode = 'L1'
-            def __init__(self, mode, safe):
-                self.selected, self.enabled = mode, safe
-            def mode(self):
-                return self.selected
+            def __init__(self, unchanged, safe):
+                self.unchanged, self.enabled = unchanged, safe
+            def controls_unchanged(self):
+                return self.unchanged
             def safe(self):
                 return self.enabled
         from unittest.mock import Mock
         link = Mock()
-        for mode, safe in [('L2', True), ('L1', False)]:
-            with self.subTest(mode=mode, safe=safe), self.assertRaises(RuntimeError):
-                panel.GuardedController(link, Switches(mode, safe)).send_batch(
-                    [(1, 90)], safe=True, accept=lambda command: True)
+        with self.assertRaises(RuntimeError):
+            panel.GuardedController(link, Switches(False, True)).send_batch(
+                [(1, 90)], safe=True, accept=lambda command: True)
+        with self.assertRaises(ValueError):
+            panel.GuardedController(link, Switches(True, False)).send_batch(
+                [(1, 90)], safe=True, accept=lambda command: True)
+        with self.assertRaises(ValueError):
+            panel.GuardedController(link, Switches(True, False)).send_batch(
+                [(1, 90), (2, 90)], safe=False, accept=None)
         link.send_batch.assert_not_called()
+        panel.GuardedController(link, Switches(True, False)).send_batch(
+            [(1, 90)], safe=False, accept=None)
+        link.send_batch.assert_called_once_with([(1, 90)], safe=False, accept=None)
+
+    def test_safe_defaults_on_and_switch_changes_select_mode(self):
+        class GPIO:
+            HIGH, LOW, BCM, IN, OUT, PUD_UP = 1, 0, 0, 0, 1, 0
+            def __init__(self, position):
+                self.values = {p: 1 for p in (18, 22, 11, 15, 9, 14, 10, 7, 17, 21)}
+                self.values[9 if position == 'L1' else 14] = 0
+            def setmode(self, *_): pass
+            def setup(self, *_, **__): pass
+            def input(self, pin): return self.values[pin]
+        for start in ('L1', 'L2'):
+            with self.subTest(start=start):
+                gpio = GPIO(start)
+                ui = panel.Panel(gpio, None)
+                self.assertTrue(ui.safe())
+                def set_switch(pos):
+                    gpio.values[9], gpio.values[14] = ((0, 1) if pos == 'L1' else (1, 0))
+                    ui.inputs.stable[9], ui.inputs.stable[14] = gpio.values[9], gpio.values[14]
+                    ui.update_safe_selection()
+                set_switch('L1')
+                self.assertTrue(ui.safe())
+                gpio.values[11] = ui.inputs.stable[11] = 0
+                ui.expected_mode = 'L1'
+                ui.expected_safe_switch = 'L1'
+                self.assertTrue(ui.controls_unchanged())
+                gpio.values[9] = 1
+                self.assertFalse(ui.controls_unchanged())
+                set_switch('L2')
+                self.assertFalse(ui.safe())
+                set_switch('L1')
+                self.assertTrue(ui.safe())
+
+    def test_scan_handoff_safe_off_still_requires_turn_acceptance(self):
+        state = []
+        with patch.object(panel, 'run_scan', self.fake_scan(state)), \
+             patch.object(panel.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")):
+            with self.assertRaises(RuntimeError):
+                panel.scan_then_solve(self.args, FakePanel(['yes', 'no'], safe=False), self.root / 'out')
+        self.assertEqual(len([s for s in state if isinstance(s, tuple)]), 1)
+        self.assertFalse(state[-1][2])
 
     def test_failed_operation_leaves_persistent_review_marker(self):
         class Inputs:
+            def __init__(self):
+                self.events = iter([{18}, {18}])
             def poll(self):
-                return {18}, 0
+                try:
+                    return next(self.events), 0
+                except StopIteration:
+                    raise KeyboardInterrupt
         class FakeUI:
-            inputs = Inputs()
+            def __init__(self):
+                self.inputs = Inputs()
+                self.screens = []
             def mode(self):
                 return 'L1'
             def safe(self):
                 return True
+            def update_safe_selection(self):
+                return 'L1'
             def display(self, *args):
-                pass
+                self.screens.append(args)
         args = SimpleNamespace(output_root=self.root)
         with patch.object(panel, 'STATE_DIR', self.root / 'state'), \
-             patch.object(panel, 'scan_then_solve', side_effect=RuntimeError('test failure')) as run:
-            self.assertEqual(panel.run_panel(args, FakeUI()), 1)
+             patch.object(panel, 'scan_then_solve', side_effect=RuntimeError('test failure')) as run, \
+             patch.object(panel.time, 'sleep'):
+            ui = FakeUI()
+            with self.assertRaises(KeyboardInterrupt):
+                panel.run_panel(args, ui)
             marker = self.root / 'state/review-required.json'
             self.assertTrue(marker.exists())
-            self.assertEqual(panel.run_panel(args, FakeUI()), 1)
+            self.assertIn(('SCAN + SOLVE', 'REVIEW REQUIRED'), ui.screens)
+            with self.assertRaises(KeyboardInterrupt):
+                panel.run_panel(args, FakeUI())
             self.assertEqual(run.call_count, 1)
 
 

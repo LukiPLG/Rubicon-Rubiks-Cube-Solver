@@ -42,13 +42,13 @@ class PhysicalBench:
             print('Expected logical facelets (URFDLB):', expected.to_facelets(), flush=True)
         if checkpoint == 'restored':
             print('Compare the cube and gripper pose with the known initial state.', flush=True)
-        prompt = ('Type yes only if the required cube and gripper state is known, '
+        prompt = ('Type y only if the required cube and gripper state is known, '
                   'independently checked, and consistent with the expected state: ')
         try:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
-        return OperatorStateCheck(answer == 'yes', f'operator-{checkpoint}')
+        return OperatorStateCheck(answer in ('y', 'yes'), f'operator-{checkpoint}')
 
     def capture_initial_state(self):
         return self._operator_state_check('initial')
@@ -83,7 +83,7 @@ class PhysicalBench:
                 answer = self.ask(prompt).strip().lower()
             except EOFError:
                 answer = ''
-            return answer == 'y'
+            return answer in ('y', 'yes')
         self.controller.send_batch([command], safe=safe, accept=accept if safe else None)
         # Keep the physical checkpoint in both modes. Safe mode holds the link
         # until acceptance; without it, this callback still gates the next action.
@@ -107,9 +107,9 @@ class PhysicalBench:
                               for region, item in observations.items())
             print(f"Step {step:02d}: {colors}", file=sys.stderr, flush=True)
         prompt = (f'Inspect {path} and its sample regions. Are all required patches visible and usable? '
-                  'Type yes only if verified: ')
+                  'Type y only if verified: ')
         try:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
-        return CaptureEvidence(False, answer == 'yes', str(path), observations)
+        return CaptureEvidence(False, answer in ('y', 'yes'), str(path), observations)

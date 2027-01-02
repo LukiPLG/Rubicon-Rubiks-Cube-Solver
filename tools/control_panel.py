@@ -95,6 +95,9 @@ class Panel:
         self.inputs = Inputs(gpio)
         self.last_display = None
         self.expected_mode = None
+        self.expected_safe_switch = None
+        self.safe_enabled = True
+        self.last_safe_switch = self.safety_switch()
 
     def display(self, line1, line2):
         lines = (str(line1)[:16].ljust(16), str(line2)[:16].ljust(16))
@@ -110,26 +113,43 @@ class Panel:
         expected = (self.gpio.LOW, self.gpio.HIGH) if value == 'L1' else (self.gpio.HIGH, self.gpio.LOW)
         return value if value is not None and raw == expected else None
 
+    def safety_switch(self):
+        value = self.inputs.switch(9, 14)
+        raw = (self.gpio.input(9), self.gpio.input(14))
+        expected = (self.gpio.LOW, self.gpio.HIGH) if value == 'L1' else (self.gpio.HIGH, self.gpio.LOW)
+        return value if value is not None and raw == expected else None
+
+    def update_safe_selection(self):
+        switch = self.safety_switch()
+        if switch is not None:
+            if self.last_safe_switch is not None and switch != self.last_safe_switch:
+                self.safe_enabled = switch == 'L1'
+            self.last_safe_switch = switch
+        return switch
+
     def safe(self):
-        return (self.inputs.switch(9, 14) == 'L1' and
-                self.gpio.input(9) == self.gpio.LOW and self.gpio.input(14) == self.gpio.HIGH)
+        return self.safe_enabled
+
+    def controls_unchanged(self):
+        return (self.expected_mode in ('L1', 'L2') and
+                self.mode() == self.expected_mode and
+                self.safety_switch() == self.expected_safe_switch and
+                self.expected_safe_switch is not None)
 
     def ask(self, prompt):
         print(prompt, flush=True)
         lower = prompt.lower()
         title = ('CHECK IMAGE' if 'image' in lower or 'patches' in lower else
                  'CHECK TURN' if 'turn' in lower or 'layer' in lower else 'CHECK STATE')
-        self.display(title, 'ENC yes / S1 no')
+        self.display(title, 'S1 = ACCEPT')
         # Discard earlier button presses, including the press that initiated the run.
         self.inputs.armed[18] = self.inputs.armed[22] = False
         while True:
             pressed, _ = self.inputs.poll()
-            if not self.safe() or self.mode() != self.expected_mode:
+            if not self.controls_unchanged():
                 print('Mode or safe switch changed; checkpoint rejected.', flush=True)
                 return 'no'
             if 18 in pressed:
-                return 'no'
-            if 22 in pressed:
                 return 'yes'
             time.sleep(0.01)
 
@@ -143,7 +163,7 @@ class Panel:
 def scan_then_solve(args, panel, output_dir):
     plan_path = Path(args.plan)
     plan = json.loads(plan_path.read_text())
-    scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=True,
+    scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=panel.safe(),
         preview=False, verbose=True, profile=Path(args.colors), regions=Path(args.regions),
         centers=Path(args.centers), camera_port=args.camera_port, motor_port=args.motor_port,
         settle_seconds=args.settle_seconds)
@@ -165,7 +185,7 @@ def scan_then_solve(args, panel, output_dir):
         def accept(move, predicted):
             print('Predicted facelets:', predicted.to_facelets(), flush=True)
             return panel.ask(f'Inspect turn {describe_move(move)} and its layer endpoint.') == 'yes'
-        execute_attended(cube, solution, bench.transmitter, controller, accept, True)
+        execute_attended(cube, solution, bench.transmitter, controller, accept, scan_args.safe)
 
     return run_scan(scan_args, plan, ask=panel.ask, after_scan=solve_handoff,
                     wrap_controller=lambda controller: GuardedController(controller, panel))
@@ -176,11 +196,15 @@ class GuardedController:
         self.controller, self.panel = controller, panel
 
     def send_batch(self, commands, *, safe, accept):
-        if not self.panel.safe() or self.panel.mode() != self.panel.expected_mode:
+        if not self.panel.controls_unchanged():
             raise RuntimeError('panel mode or safe switch changed; dispatch blocked')
-        if safe is not True or not callable(accept):
-            raise ValueError('panel motion requires safe-mode acceptance')
-        return self.controller.send_batch(commands, safe=True, accept=accept)
+        if safe is not self.panel.safe():
+            raise ValueError('requested safe mode differs from panel selection')
+        if len(commands) != 1:
+            raise ValueError('panel dispatch requires one turn per checkpoint')
+        if safe and not callable(accept):
+            raise ValueError('safe mode requires an acceptance callback')
+        return self.controller.send_batch(commands, safe=safe, accept=accept)
 
 
 def motor_test(args, panel, face, angle):
@@ -202,7 +226,11 @@ def motor_test(args, panel, face, angle):
         def accept(_completed):
             answer = panel.ask(f'Inspect face {face} turn {angle:+d} and its layer endpoint.')
             return answer == 'yes'
-        GuardedController(controller, panel).send_batch([command], safe=True, accept=accept)
+        safe = panel.safe()
+        GuardedController(controller, panel).send_batch([command], safe=safe,
+                                                         accept=accept if safe else None)
+        if not safe and not accept(command):
+            raise RuntimeError('physical turn was not accepted; operator review required')
 
 
 def run_panel(args, panel):
@@ -212,14 +240,25 @@ def run_panel(args, panel):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         face_index = angle_index = 0
         select_angle = False
+        print('Controls: S2 L1 = scan + solve, L2 = face test; S1 = start.', flush=True)
+        print('Safe mode starts ON. Move S3 to L1 then L2 to turn it OFF; L1 turns it ON.', flush=True)
+        print('Encoder: turn to select; press to change field. S1 accepts checkpoints.', flush=True)
+        reported_lock = False
         while True:
             pressed, rotation = panel.inputs.poll()
+            safe_switch = panel.update_safe_selection()
             mode, safe = panel.mode(), panel.safe()
             if marker.exists():
-                panel.display('REVIEW REQUIRED', 'See terminal')
-                print(f'Panel locked: inspect {marker} and follow the review workflow.', flush=True)
-                return 1
-            if mode == 'L2':
+                if not reported_lock:
+                    print(f'Panel locked: inspect {marker} and follow the review workflow.', flush=True)
+                    reported_lock = True
+            else:
+                reported_lock = False
+            if mode is None:
+                panel.display('SET S2: L1/L2', 'Scan / Face test')
+            elif safe_switch is None:
+                panel.display('SET S3: L1/L2', 'Check S3 wiring')
+            elif mode == 'L2':
                 if 22 in pressed:
                     select_angle = not select_angle
                 if select_angle:
@@ -227,46 +266,47 @@ def run_panel(args, panel):
                 else:
                     face_index = (face_index + rotation) % len(FACES)
                 panel.display(f'TEST {FACES[face_index]} {ANGLES[angle_index]:+d}',
+                              'REVIEW REQUIRED' if reported_lock else
                               ('ANGLE ' if select_angle else 'FACE ') + ('SAFE' if safe else 'SAFE OFF'))
             elif mode == 'L1':
-                panel.display('SCAN + SOLVE', 'S1 start ' + ('SAFE' if safe else 'OFF'))
-            else:
-                panel.display('INVALID MODE', 'Check S2')
-            if 18 in pressed and mode in ('L1', 'L2'):
-                if not safe:
-                    print('Motion unavailable: set S3 to safe mode.', flush=True)
-                else:
-                    panel.expected_mode = mode
-                    output_dir = None
+                panel.display('SCAN + SOLVE', 'REVIEW REQUIRED' if reported_lock else
+                              'S1 start ' + ('SAFE' if safe else 'OFF'))
+            if 18 in pressed and mode in ('L1', 'L2') and safe_switch is not None:
+                if marker.exists():
+                    print(f'Panel locked: inspect {marker} and follow the review workflow.', flush=True)
+                    time.sleep(0.01)
+                    continue
+                panel.expected_mode = mode
+                panel.expected_safe_switch = safe_switch
+                output_dir = None
+                if mode == 'L1':
+                    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+                    output_dir = Path(args.output_root) / f'panel-{stamp}-{secrets.token_hex(4)}'
+                # Persist before starting: interruption cannot silently clear uncertainty.
+                with marker.open('x') as pending:
+                    json.dump({'started_at_utc': timestamp(), 'mode': mode, 'safe': safe,
+                               'output_dir': str(output_dir) if output_dir else None,
+                               'status': 'IN_PROGRESS'}, pending)
+                    pending.flush()
+                    os.fsync(pending.fileno())
+                try:
                     if mode == 'L1':
-                        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-                        output_dir = Path(args.output_root) / f'panel-{stamp}-{secrets.token_hex(4)}'
-                    # Persist before starting: interruption cannot silently clear uncertainty.
-                    with marker.open('x') as pending:
-                        json.dump({'started_at_utc': timestamp(), 'mode': mode,
-                                   'output_dir': str(output_dir) if output_dir else None,
-                                   'status': 'IN_PROGRESS'}, pending)
-                        pending.flush()
-                        os.fsync(pending.fileno())
-                    try:
-                        if mode == 'L1':
-                            result = scan_then_solve(args, panel, output_dir)
-                            if result != 0:
-                                raise RuntimeError(f'scan failed with status {result}')
-                        else:
-                            motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
-                    except BaseException as exc:
-                        print(f'Stopped: {exc}. Preserve evidence and review before further motion. '
-                              f'Panel marker: {marker}', file=sys.stderr, flush=True)
-                        panel.display('REVIEW REQUIRED', 'See terminal')
-                        return 1
-                    marker.unlink()
-                    panel.display('DONE - INSPECT', 'Physical pending')
-                    summary = 'Completed with operator acceptance; physical validation pending.'
-                    if output_dir is not None:
-                        summary += f' Scan artifacts: {output_dir}'
-                    print(summary, flush=True)
-                    time.sleep(1)
+                        result = scan_then_solve(args, panel, output_dir)
+                        if result != 0:
+                            raise RuntimeError(f'scan failed with status {result}')
+                    else:
+                        motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
+                except Exception as exc:
+                    print(f'Stopped: {exc}. Preserve evidence and review before further motion. '
+                          f'Panel marker: {marker}', file=sys.stderr, flush=True)
+                    continue
+                marker.unlink()
+                panel.display('DONE - INSPECT', 'Physical pending')
+                summary = 'Completed with operator acceptance; physical validation pending.'
+                if output_dir is not None:
+                    summary += f' Scan artifacts: {output_dir}'
+                print(summary, flush=True)
+                time.sleep(1)
             time.sleep(0.01)
 
 
@@ -299,6 +339,9 @@ def main(argv=None):
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         print(f'Panel error: {exc}', file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print('\nPanel stopped. Any review marker remains in place.', file=sys.stderr)
+        return 130
 
 
 if __name__ == '__main__':

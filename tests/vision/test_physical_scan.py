@@ -43,6 +43,16 @@ class PhysicalScanTest(unittest.TestCase):
             self.assertEqual(controller.safe_modes, [False])
             self.assertTrue(evidence.physical_agreement)
 
+    def test_panel_yes_accepts_turn_in_both_modes(self):
+        for safe in (True, False):
+            with self.subTest(safe=safe), tempfile.TemporaryDirectory() as folder, \
+                 patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+                controller = Controller()
+                bench = self.make_bench(folder, controller)
+                bench.ask = lambda prompt: 'yes'
+                self.assertTrue(bench.rotate(LogicalMove('D', 1), safe=safe).physical_agreement)
+                self.assertEqual(controller.safe_modes, [safe])
+
     def test_capture_preserves_raw_image_and_unverified_freshness(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             bench = self.make_bench(folder, Controller())
