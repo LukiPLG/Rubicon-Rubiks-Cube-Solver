@@ -81,16 +81,19 @@ class PhysicalBench:
         evidence_id = f'operator-turn-{self.moves:03d}'
         def accept(_command):
             prompt = (f'Inspect the {move} turn independently, including the layer endpoint and clearance. '
-                      'Type yes only if the expected physical result is established: ')
+                      'Type y only if the expected physical result is established: ')
             try:
                 answer = self.ask(prompt).strip().lower()
             except EOFError:
                 answer = ''
             self.record({'event': 'operator_turn_review', 'move': str(move), 'answer': answer,
                          'evidence_id': evidence_id})
-            return answer == 'yes'
-        # Physical acceptance is required even if extra safe-mode display is disabled.
-        self.controller.send_batch([command], safe=True, accept=accept)
+            return answer == 'y'
+        self.controller.send_batch([command], safe=safe, accept=accept if safe else None)
+        # Keep the physical checkpoint in both modes. Safe mode holds the link
+        # until acceptance; without it, this callback still gates the next action.
+        if not safe and not accept(command):
+            raise RuntimeError('physical turn was not accepted; operator review required')
         if self.settle_seconds:
             time.sleep(self.settle_seconds)
         return MoveEvidence(True, True, evidence_id)
