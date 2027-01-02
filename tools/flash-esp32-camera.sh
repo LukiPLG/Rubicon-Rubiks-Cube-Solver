@@ -14,7 +14,7 @@ EOF
 
 port=/dev/ttyACM0
 compile_only=0
-fqbn='esp32:esp32:XIAO_ESP32S3:PSRAM=opi,USBMode=hwcdc,CDCOnBoot=default'
+fqbn='esp32:esp32:XIAO_ESP32S3:PSRAM=opi,USBMode=hwcdc,CDCOnBoot=default,UploadSpeed=921600'
 while (($#)); do
   case "$1" in
     --port|--fqbn)
@@ -32,8 +32,8 @@ command -v arduino-builder >/dev/null || { echo 'arduino-builder is required' >&
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 sketch="$root/Assets/Kod/Obsługa kamery/ESP32Camera"
 arduino_ide_root=${ARDUINO_IDE_ROOT:-/usr/share/arduino}
-ARDUINO_DATA_DIR=/opt/rubicon-arduino 
-packages="$ARDUINO_DATA_DIR/packages"
+arduino_data_dir=${ARDUINO_DATA_DIR:-/opt/rubicon-arduino}
+packages="$arduino_data_dir/packages"
 build=$(mktemp -d "${TMPDIR:-/tmp}/rubicon-camera-build.XXXXXX")
 trap 'rm -rf "$build"' EXIT
 
@@ -75,6 +75,9 @@ pref_value() {
 
 platform=$(pref_value runtime.platform.path)
 esptool_path=$(pref_value tools.esptool_py.path)
+if [[ $esptool_path == '{runtime.tools.esptool_py.path}' ]]; then
+  esptool_path=$(pref_value runtime.tools.esptool_py.path)
+fi
 esptool_name=$(pref_value tools.esptool_py.cmd)
 chip=$(pref_value build.mcu)
 upload_speed=$(pref_value upload.speed)
@@ -102,10 +105,17 @@ done
 upload_flags=$(pref_value upload.flags)
 upload_erase_cmd=$(pref_value upload.erase_cmd)
 upload_extra_flags=$(pref_value upload.extra_flags)
+if [[ $upload_flags == *'{'* || $upload_erase_cmd == *'{'* || $upload_extra_flags == *'{'* ]]; then
+  echo 'Arduino Builder returned unresolved upload flags; choose a supported board configuration' >&2
+  exit 1
+fi
 read -r -a upload_flag_args <<<"$upload_flags"
 read -r -a upload_erase_args <<<"$upload_erase_cmd"
 read -r -a upload_extra_args <<<"$upload_extra_flags"
 
+command -v flock >/dev/null || { echo 'flock is required for bench locking' >&2; exit 1; }
+exec 9>>/tmp/rubicon-agent-bench.lock
+flock -n 9 || { echo 'Bench is busy; upload was not started.' >&2; exit 1; }
 "$esptool" --chip "$chip" --port "$port" --baud "$upload_speed" \
   "${upload_flag_args[@]}" --before default-reset --after hard-reset write-flash \
   "${upload_erase_args[@]}" -z --flash-mode keep --flash-freq keep --flash-size keep \
