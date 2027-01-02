@@ -4,7 +4,7 @@
 // ---------------- COLOR DETECTION TUNING ----------------
 // Starting points only: tune under the final, stable lighting and recalibrate
 // color profiles after changing them. Values and effective ranges are sensor-specific.
-constexpr int CAMERA_EXPOSURE = 22;   // Manual sensor exposure; lower if clipped.
+constexpr int CAMERA_EXPOSURE = 26;   // Manual sensor exposure; lower if clipped.
 constexpr int CAMERA_GAIN = 1;         // Manual sensor gain; increase if too dark.
 constexpr int OV2640_BLUE_WB_GAIN = 0x36;
 constexpr int CAMERA_WB_MODE = 2;      // Fixed preset: 1 sunny, 2 cloudy, 3 office, 4 home.
@@ -96,8 +96,8 @@ bool startCamera() {
         sensor->set_aec_value(sensor, CAMERA_EXPOSURE) != 0 ||
         sensor->set_gain_ctrl(sensor, 0) != 0 ||
         sensor->set_agc_gain(sensor, CAMERA_GAIN) != 0 ||
-        sensor->set_whitebal(sensor, 1) != 0 ||
-        sensor->set_awb_gain(sensor, 1) != 0 ||
+        sensor->set_whitebal(sensor, 0) != 0 ||
+        sensor->set_awb_gain(sensor, 0) != 0 ||
         sensor->set_wb_mode(sensor, CAMERA_WB_MODE) != 0 ||
         sensor->id.PID != OV2640_PID ||
         sensor->set_reg(sensor, 0x00ce, 0xff, OV2640_BLUE_WB_GAIN) != 0 ||
