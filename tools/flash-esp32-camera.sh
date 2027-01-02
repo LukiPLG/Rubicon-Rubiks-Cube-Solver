@@ -32,8 +32,8 @@ command -v arduino-builder >/dev/null || { echo 'arduino-builder is required' >&
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 sketch="$root/Assets/Kod/Obsługa kamery/ESP32Camera"
 arduino_ide_root=${ARDUINO_IDE_ROOT:-/usr/share/arduino}
-arduino_data_dir=${ARDUINO_DATA_DIR:-${HOME}/.arduino15}
-packages="$arduino_data_dir/packages"
+ARDUINO_DATA_DIR=/opt/rubicon-arduino 
+packages="$ARDUINO_DATA_DIR/packages"
 build=$(mktemp -d "${TMPDIR:-/tmp}/rubicon-camera-build.XXXXXX")
 trap 'rm -rf "$build"' EXIT
 
@@ -70,7 +70,7 @@ fi
 
 pref_value() {
   awk -v key="$1" 'index($0, key "=") == 1 { value=substr($0, length(key) + 2); found=1 }
-                    END { if (found) print value; else exit 1 }' <<<"$prefs"
+                    END { if (found) print value }' <<<"$prefs"
 }
 
 platform=$(pref_value runtime.platform.path)
@@ -82,6 +82,11 @@ project_name=$(pref_value build.project_name)
 bootloader_addr=$(pref_value build.bootloader_addr)
 esptool="$esptool_path/$esptool_name"
 
+if [[ -z $platform || -z $esptool_path || -z $esptool_name || -z $chip || \
+      -z $upload_speed || -z $project_name || -z $bootloader_addr ]]; then
+  echo 'Arduino Builder did not provide the ESP32 upload properties' >&2
+  exit 1
+fi
 if [[ ! -x $esptool ]]; then
   echo "ESP32 esptool executable not found: $esptool" >&2
   exit 1
