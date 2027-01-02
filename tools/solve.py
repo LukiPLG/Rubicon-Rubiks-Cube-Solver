@@ -37,7 +37,7 @@ def describe_move(move):
     return f'{move} ({face} face, {turn}, viewed from outside the face)'
 
 
-def execute_attended(cube, moves, transmitter, controller, accept, safe_mode):
+def execute_attended(cube, moves, transmitter, controller, accept, safe_mode, *, before_move=None):
     """Sequence individual turns with an operator checkpoint after each one."""
     from RPI.domain import MoveSequence
     if not isinstance(cube, Cube) or not isinstance(moves, MoveSequence):
@@ -54,6 +54,8 @@ def execute_attended(cube, moves, transmitter, controller, accept, safe_mode):
     for index, (move, command) in enumerate(zip(moves, commands), 1):
         next_predicted = predicted.turn(move)
         print(f'Intended move {index}/{len(moves)}: {describe_move(move)}', flush=True)
+        if before_move is not None:
+            before_move(move)
 
         def accept_turn(_completed_command):
             return accept(move, next_predicted) is True

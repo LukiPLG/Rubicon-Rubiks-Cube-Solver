@@ -118,6 +118,8 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None, ser
         bench_options['classification_only'] = True
     if getattr(args, 'panel_mode', False):
         bench_options['panel_mode'] = True
+    if getattr(args, 'on_move', None) is not None:
+        bench_options['on_move'] = args.on_move
     if ask is not None:
         bench_options['ask'] = ask
     bench = PhysicalBench(plan, profile, None, None, args.output_dir, **bench_options)

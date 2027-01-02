@@ -113,6 +113,21 @@ class PhysicalScanTest(unittest.TestCase):
             bench.rotate(LogicalMove('D', 1), safe=True)
             self.assertEqual(prompts, ['Check D?'])
 
+    def test_panel_displays_move_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            events = []
+            class Link:
+                def send_batch(self, commands, *, safe, accept):
+                    events.append('send')
+                    self.assert_safe = safe
+                    accept(commands[0])
+            bench = self.make_bench(folder, Link())
+            bench.panel_mode = True
+            bench.on_move = lambda move: events.append(str(move))
+            bench.ask = lambda prompt: 'yes'
+            bench.rotate(LogicalMove('D', 3), safe=True)
+            self.assertEqual(events, ["D'", 'send'])
+
     def test_denied_state_checkpoint_is_not_accepted(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             bench = self.make_bench(folder, Controller())

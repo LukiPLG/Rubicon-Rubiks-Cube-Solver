@@ -143,15 +143,17 @@ class Panel:
         prompt = prompt.replace('Type y only if', 'Accept only if').replace('Type yes only if', 'Accept only if')
         if 'patches visible' in prompt.lower():
             prompt = 'Image not shown on LCD. ' + prompt
+        classification = prompt.startswith('Classification:')
+        if classification:
+            prompt = prompt.removeprefix('Classification:').removesuffix('. Accept classification?').strip()
         pages = textwrap.wrap(prompt, width=16, break_long_words=True) or ['CHECK STATE']
         page = 0
-        classification = prompt.startswith('Classification:')
-        self.display(pages[page], 'S1 ACCEPT' if classification or len(pages) == 1 else 'S1 NEXT')
-        last_page_change = time.monotonic()
+        self.display(pages[page], 'ENC SCROLL S1 OK' if classification and len(pages) > 1 else
+                     'S1 ACCEPT' if len(pages) == 1 else 'S1 NEXT')
         # Discard earlier button presses, including the press that initiated the run.
         self.inputs.armed[18] = self.inputs.armed[22] = False
         while True:
-            pressed, _ = self.inputs.poll()
+            pressed, rotation = self.inputs.poll()
             if not self.controls_unchanged():
                 print('Mode or safe switch changed; checkpoint rejected.', flush=True)
                 return 'no'
@@ -160,11 +162,13 @@ class Panel:
                     return 'yes'
                 page += 1
                 self.display(pages[page], 'S1 ACCEPT' if page == len(pages) - 1 else 'S1 NEXT')
-            if classification and len(pages) > 1 and time.monotonic() - last_page_change >= 1.5:
-                page = (page + 1) % len(pages)
-                self.display(pages[page], 'S1 ACCEPT')
-                last_page_change = time.monotonic()
+            if classification and rotation:
+                page = max(0, min(len(pages) - 1, page + rotation))
+                self.display(pages[page], 'ENC SCROLL S1 OK' if len(pages) > 1 else 'S1 ACCEPT')
             time.sleep(0.01)
+
+    def show_move(self, move):
+        self.display(f'MOVE {move}', 'IN PROGRESS')
 
     def acknowledge_uncertain(self, trace_path):
         print(f'Move completion unknown; trace preserved at {trace_path}.', file=sys.stderr, flush=True)
@@ -206,7 +210,8 @@ def scan_then_solve(args, panel, output_dir):
     scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=panel.safe(),
         preview=False, verbose=True, profile=Path(args.colors), regions=Path(args.regions),
         centers=Path(args.centers), camera_port=args.camera_port, motor_port=args.motor_port,
-        settle_seconds=args.settle_seconds, classification_only=True, panel_mode=True)
+        settle_seconds=args.settle_seconds, classification_only=True, panel_mode=True,
+        on_move=panel.show_move)
 
     def solve_handoff(path, controller, bench):
         scan_hash = file_hash(path)
@@ -225,7 +230,8 @@ def scan_then_solve(args, panel, output_dir):
         def accept(move, predicted):
             print('Predicted facelets:', predicted.to_facelets(), flush=True)
             return panel.ask(f'Check {move}?') == 'yes'
-        execute_attended(cube, solution, bench.transmitter, controller, accept, scan_args.safe)
+        execute_attended(cube, solution, bench.transmitter, controller, accept, scan_args.safe,
+                         before_move=panel.show_move)
 
     return run_scan(scan_args, plan, ask=panel.ask, after_scan=solve_handoff,
                     wrap_controller=lambda controller: GuardedController(controller, panel),

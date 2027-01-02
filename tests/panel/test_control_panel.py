@@ -17,12 +17,15 @@ class FakePanel:
     def __init__(self, answers, safe=True):
         self.answers = iter(answers)
         self.prompts = []
+        self.moves = []
         self.enabled = safe
     def safe(self):
         return self.enabled
     def ask(self, prompt):
         self.prompts.append(prompt)
         return next(self.answers)
+    def show_move(self, move):
+        self.moves.append(str(move))
     def acknowledge_uncertain(self, trace_path):
         raise AssertionError('unexpected uncertain motion')
 
@@ -70,6 +73,7 @@ class PanelTest(unittest.TestCase):
         sends = [item for item in state if isinstance(item, tuple)]
         self.assertEqual(len(sends), 1)
         self.assertTrue(sends[0][2])
+        self.assertEqual(fake.moves, ["U'"])
         self.assertEqual(state[-1], sends[0])
 
     def test_outdated_scan_script_fails_before_opening_devices(self):
@@ -145,19 +149,21 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(ui.ask('Check cube before accepting'), 'yes')
         self.assertEqual(screens, [('Check cube', 'S1 NEXT'), ('before accepting', 'S1 ACCEPT')])
 
-    def test_classification_scrolls_and_accepts_with_one_press(self):
+    def test_classification_scrolls_in_both_directions_and_accepts_with_one_press(self):
         class Inputs:
             armed = {18: True, 22: True}
-            events = iter([(set(), 0), ({18}, 0)])
+            events = iter([(set(), 1), (set(), -1), ({18}, 0)])
             def poll(self): return next(self.events)
         ui = panel.Panel.__new__(panel.Panel)
         ui.inputs = Inputs()
         ui.controls_unchanged = lambda: True
         screens = []
         ui.display = lambda *args: screens.append(args)
-        with patch.object(panel.time, 'sleep'), patch.object(panel.time, 'monotonic', side_effect=[0, 2, 2]):
-            self.assertEqual(ui.ask('Classification: a=red b=blue'), 'yes')
-        self.assertEqual(screens, [('Classification:', 'S1 ACCEPT'), ('a=red b=blue', 'S1 ACCEPT')])
+        with patch.object(panel.time, 'sleep'):
+            self.assertEqual(ui.ask('Classification: a=red b=blue c=green. Accept classification?'), 'yes')
+        self.assertEqual(screens, [('a=red b=blue', 'ENC SCROLL S1 OK'),
+                                   ('c=green', 'ENC SCROLL S1 OK'),
+                                   ('a=red b=blue', 'ENC SCROLL S1 OK')])
 
     def test_error_message_stays_visible_until_acknowledged(self):
         class Inputs:

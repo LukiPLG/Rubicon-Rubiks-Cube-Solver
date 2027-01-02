@@ -14,12 +14,13 @@ from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None, classification_only=False, panel_mode=False):
+    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None, classification_only=False, panel_mode=False, on_move=None):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
         self.classification_only = classification_only
         self.panel_mode = panel_mode
+        self.on_move = on_move
         self.ask = ask if ask is not None else lambda prompt: input(prompt)
         self.controller, self.camera = controller, camera
         self.output_dir = Path(output_dir)
@@ -92,6 +93,8 @@ class PhysicalBench:
             except EOFError:
                 answer = ''
             return answer in ('y', 'yes')
+        if self.on_move is not None:
+            self.on_move(move)
         self.controller.send_batch([command], safe=safe, accept=accept if safe else None)
         # Keep the physical checkpoint in both modes. Safe mode holds the link
         # until acceptance; without it, this callback still gates the next action.
