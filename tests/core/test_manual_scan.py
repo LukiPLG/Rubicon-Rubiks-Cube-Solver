@@ -102,7 +102,7 @@ class ManualScanTests(unittest.TestCase):
         fake_solver = types.SimpleNamespace(solve=lambda facelets, max_depth: "U'")
         with patch.dict(sys.modules, {'kociemba': fake_solver}), \
              patch.object(sys, 'stdin', types.SimpleNamespace(isatty=lambda: True)), \
-             patch('builtins.input', side_effect=['yes', 'no']), \
+             patch('builtins.input', return_value='n'), \
              patch('RPI.communication.transmitter.open_serial') as opened:
             with self.assertRaises(SystemExit):
                 manual.main([str(self.path), '--safe'])
@@ -124,7 +124,7 @@ class ManualScanTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_removed_flags_are_rejected(self):
-        for flag in ('--execute', '--commissioning'):
+        for flag in ('--execute', '--commissioning', '--output-dir'):
             result = subprocess.run([sys.executable, str(ROOT / 'tools/solve.py'),
                                      str(self.path), flag], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
@@ -138,15 +138,14 @@ class ManualScanTests(unittest.TestCase):
             self.assertEqual(manual.main([str(self.path), '--safe', '--preview']), 0)
         run.assert_not_called()
 
-    def test_safe_solve_chooses_new_run_directory(self):
+    def test_safe_solve_does_not_create_a_run_directory(self):
         self.write(rows(Cube.solved().apply(MoveSequence.parse('U'))))
         fake_solver = types.SimpleNamespace(solve=lambda facelets, max_depth: "U'")
         with patch.dict(sys.modules, {'kociemba': fake_solver}), \
              patch.object(manual, 'run') as run:
             self.assertEqual(manual.main([str(self.path), '--safe']), 0)
         args = run.call_args.args[0]
-        self.assertTrue(args.output_dir.name.startswith('solve-run-'))
-        self.assertFalse(args.output_dir.exists())
+        self.assertFalse(hasattr(args, 'output_dir'))
 
     def test_manual_example_and_blank_template_use_scan_result_schema(self):
         template = json.loads((ROOT / 'config/manual-scan.template.json').read_text())
@@ -161,11 +160,10 @@ class ManualScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manual.load_scan(ROOT / 'config/manual-scan.template.json')
 
-    def test_attended_execution_logs_and_uses_safe_mode_with_fake_link(self):
+    def test_attended_execution_uses_safe_mode_with_fake_link(self):
         from contextlib import contextmanager
         cube = Cube.solved().apply(MoveSequence.parse('U'))
         self.write(rows(cube))
-        out = Path(self.tmp.name) / 'run'
         sent = []
 
         class FakeController:
@@ -182,15 +180,11 @@ class ManualScanTests(unittest.TestCase):
         fake_solver = types.SimpleNamespace(solve=lambda facelets, max_depth: "U'")
         with patch.dict(sys.modules, {'kociemba': fake_solver}), \
              patch.object(sys, 'stdin', types.SimpleNamespace(isatty=lambda: True)), \
-             patch('builtins.input', side_effect=['yes', 'yes']), \
+             patch('builtins.input', side_effect=['y', 'y']), \
              patch('RPI.communication.transmitter.open_serial', fake_open):
-            self.assertEqual(manual.main([str(self.path), '--safe', '--output-dir', str(out)]), 0)
+            self.assertEqual(manual.main([str(self.path), '--safe']), 0)
         self.assertEqual(len(sent), 1)
         self.assertIs(sent[0][1], True)
-        events = [json.loads(line) for line in (out / 'events.jsonl').read_text().splitlines()]
-        self.assertEqual([e['event'] for e in events], ['run_started', 'move_requested',
-                         'pulse_completed', 'operator_turn_review', 'sequence_completed'])
-        self.assertEqual(events[-1]['physical_status'], 'HARDWARE_PENDING')
 
     def test_solved_scan_cli_without_backend(self):
         self.write(rows(Cube.solved()))
@@ -202,7 +196,7 @@ class ManualScanTests(unittest.TestCase):
     def test_attended_solver_stops_when_a_turn_is_not_accepted(self):
         cube = Cube.solved().apply(MoveSequence.parse('U R'))
         moves = MoveSequence.parse("R' U'")
-        commands, events = [], []
+        commands = []
 
         class FakeController:
             def send_batch(self, batch, *, safe, accept):
@@ -214,16 +208,13 @@ class ManualScanTests(unittest.TestCase):
 
         with self.assertRaises(TurnNotAccepted):
             manual.execute_attended(cube, moves, CommandTransmitter(), FakeController(),
-                             events.append, lambda move, predicted: False, True)
+                             lambda move, predicted: False, True)
         self.assertEqual(len(commands), 1)
-        self.assertEqual([e['event'] for e in events],
-                         ['move_requested', 'pulse_completed', 'operator_turn_review'])
-        self.assertFalse(events[-1]['accepted'])
 
     def test_attended_solver_requires_acceptance_for_each_turn(self):
         cube = Cube.solved().apply(MoveSequence.parse('U R'))
         moves = MoveSequence.parse("R' U'")
-        observed, events = [], []
+        observed = []
 
         class FakeController:
             def send_batch(self, batch, *, safe, accept):
@@ -237,11 +228,10 @@ class ManualScanTests(unittest.TestCase):
             return True
 
         result = manual.execute_attended(cube, moves, CommandTransmitter(), FakeController(),
-                                  events.append, accept, True)
+                                  accept, True)
         self.assertEqual([move for move, _ in observed], ["R'", "U'"])
         self.assertEqual(observed[0][1], cube.apply(MoveSequence.parse("R'")))
         self.assertTrue(result.is_solved)
-        self.assertEqual(sum(event['event'] == 'operator_turn_review' for event in events), 2)
 
     def test_intended_move_is_printed_before_dispatch(self):
         cube = Cube.solved().apply(MoveSequence.parse('R'))
@@ -257,8 +247,7 @@ class ManualScanTests(unittest.TestCase):
 
         with redirect_stdout(output):
             manual.execute_attended(cube, MoveSequence.parse("R'"), CommandTransmitter(),
-                                    FakeController(), lambda event: None,
-                                    lambda move, predicted: True, True)
+                                    FakeController(), lambda move, predicted: True, True)
         from RPI.domain import LogicalMove
         self.assertIn('90° clockwise', manual.describe_move(LogicalMove.parse('F')))
         self.assertIn('180°', manual.describe_move(LogicalMove.parse('U2')))
@@ -267,13 +256,12 @@ class ManualScanTests(unittest.TestCase):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
         with self.assertRaises(ValueError):
             manual.execute_attended(cube, MoveSequence.parse('R'), CommandTransmitter(),
-                             object(), lambda event: self.fail('unexpected record'),
-                             lambda *args: self.fail('unexpected acceptance'), True)
+                             object(), lambda *args: self.fail('unexpected acceptance'), True)
 
     def test_attended_solver_never_retries_uncertain_completion(self):
         cube = Cube.solved().apply(MoveSequence.parse('U R'))
         moves = MoveSequence.parse("R' U'")
-        events, calls = [], []
+        calls = []
 
         class FakeController:
             def send_batch(self, batch, *, safe, accept):
@@ -282,9 +270,8 @@ class ManualScanTests(unittest.TestCase):
 
         with self.assertRaises(MotionUncertain):
             manual.execute_attended(cube, moves, CommandTransmitter(), FakeController(),
-                                    events.append, lambda *args: self.fail('uncertain turn accepted'), True)
+                                    lambda *args: self.fail('uncertain turn accepted'), True)
         self.assertEqual(len(calls), 1)
-        self.assertEqual([event['event'] for event in events], ['move_requested'])
 
 
 if __name__ == '__main__':

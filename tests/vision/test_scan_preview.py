@@ -19,17 +19,19 @@ class PreviewTest(unittest.TestCase):
             self.assertEqual(len(result['restoration_commands']), 20)
             self.assertTrue(all(move['safe'] == safe for move in result['restoration_commands']))
 
-    def test_safe_selects_attended_scan_and_unique_directory(self):
+    def test_scan_runs_without_safe_and_uses_unique_directories(self):
         from unittest.mock import patch
         from tools import scan_cube
         with patch.object(scan_cube, 'run_scan', return_value=0) as run:
-            self.assertEqual(scan_cube.main(['--safe']), 0)
+            self.assertEqual(scan_cube.main([]), 0)
             first = run.call_args.args[0]
-            self.assertTrue(first.safe)
+            self.assertFalse(first.safe)
             self.assertTrue(first.output_dir.name.startswith('scan-run-'))
             self.assertFalse(first.output_dir.exists())
             self.assertEqual(scan_cube.main(['--safe']), 0)
-            self.assertNotEqual(first.output_dir, run.call_args.args[0].output_dir)
+            second = run.call_args.args[0]
+            self.assertTrue(second.safe)
+            self.assertNotEqual(first.output_dir, second.output_dir)
 
     def test_removed_flags_are_rejected(self):
         for flag in ('--execute', '--commissioning'):
@@ -122,17 +124,7 @@ class PreviewTest(unittest.TestCase):
                     run_scan(args, plan)
             self.assertFalse(args.output_dir.exists())
 
-    def test_verbose_prints_only_scanned_colors(self):
-        import io
-        from tools.scan_cube import print_verbose_event
-        out = io.StringIO()
-        print_verbose_event({'event': 'move_requested', 'move': 'F'}, stream=out)
-        print_verbose_event({'event': 'color_classification', 'step': 2, 'image': 'step02.jpg',
-                             'observations': {'D1': {'color': 'red', 'distance': 3.0},
-                                              'L9': {'color': 'white'}}}, stream=out)
-        self.assertEqual(out.getvalue(), 'Step 02: D1=red L9=white\n')
-
-    def test_declined_preflight_stops_before_serial_open(self):
+    def test_declined_initial_state_stops_before_serial_open(self):
         import tempfile
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -150,17 +142,18 @@ class PreviewTest(unittest.TestCase):
             regions.write_text(json.dumps({name: [i, 0, i + 1, 1] for i, name in enumerate(samples)}))
             centers.write_text(json.dumps(dict(zip('URFDLB', colors))))
             args = SimpleNamespace(profile=profile, regions=regions, centers=centers,
-                                   output_dir=folder / 'run', settle_seconds=0, verbose=False)
+                                   output_dir=folder / 'run', settle_seconds=0, verbose=False, safe=False)
             with patch('RPI.scan.physical.PhysicalBench.preflight'), \
                  patch('RPI.communication.transmitter.open_serial') as motor, \
                  patch('serial.Serial') as camera, \
                  patch('sys.stdin.isatty', return_value=True), \
                  patch('builtins.input', return_value='no'):
-                with self.assertRaisesRegex(ValueError, 'did not authorize'):
+                with self.assertRaisesRegex(RuntimeError, 'initial physical state is uncertain'):
                     run_scan(args, plan)
             motor.assert_not_called()
             camera.assert_not_called()
             self.assertFalse(args.output_dir.exists())
+            self.assertFalse((args.output_dir / 'events.jsonl').exists())
 
     def test_attended_scan_reaches_execution_after_baseline_review_with_fake_devices(self):
         import tempfile
@@ -177,8 +170,6 @@ class PreviewTest(unittest.TestCase):
         baseline = OperatorStateCheck(True, 'baseline')
 
         class FakeBench:
-            def __init__(self, *args, **kwargs):
-                self.record = None
             def preflight(self, candidate):
                 pass
             def preflight_restoration(self, candidate):
@@ -192,7 +183,7 @@ class PreviewTest(unittest.TestCase):
             calls.append('open-device')
             yield object()
 
-        def fake_scan(candidate, bench, record, centers, *, safe, initial_check):
+        def fake_scan(candidate, bench, centers, *, safe, initial_check):
             calls.append('scan-and-restore')
             self.assertIs(initial_check, baseline)
             self.assertTrue(safe)
@@ -222,7 +213,7 @@ class PreviewTest(unittest.TestCase):
             self.assertEqual(calls, ['baseline', 'open-device', 'open-device', 'baseline', 'scan-and-restore'])
 
     def test_preview_accepts_verbose_switch(self):
-        result = subprocess.run([sys.executable, str(SCRIPT), '--output-dir', '/tmp/preview-only', '-v'],
+        result = subprocess.run([sys.executable, str(SCRIPT), '--preview', '--output-dir', '/tmp/preview-only', '-v'],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)['status'], 'PREVIEW_ONLY')

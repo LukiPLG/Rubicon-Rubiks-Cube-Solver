@@ -50,7 +50,7 @@ class PanelTest(unittest.TestCase):
                     raise TurnNotAccepted('rejected', commands, commands[0])
         def run(args, plan, *, ask, after_scan, wrap_controller):
             state.append('scan_restored')
-            after_scan(scan_path, Link(), Bench(), lambda event: state.append(event['event']))
+            after_scan(scan_path, Link(), Bench())
             return 0
         return run
 
@@ -60,11 +60,11 @@ class PanelTest(unittest.TestCase):
         with patch.object(panel, 'run_scan', self.fake_scan(state)), \
              patch.object(panel.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")):
             self.assertEqual(panel.scan_then_solve(self.args, fake, self.root / 'out'), 0)
-        self.assertEqual(state[:3], ['scan_restored', 'solve_planned', 'state_check'])
+        self.assertEqual(state[:2], ['scan_restored', 'state_check'])
         sends = [item for item in state if isinstance(item, tuple)]
         self.assertEqual(len(sends), 1)
         self.assertTrue(sends[0][2])
-        self.assertEqual(state[-1], 'solve_completed')
+        self.assertEqual(state[-1], sends[0])
 
     def test_changed_scan_or_rejected_restoration_blocks_motion(self):
         for options in ({'changes': True}, {'denied': True}):
@@ -75,13 +75,12 @@ class PanelTest(unittest.TestCase):
                     panel.scan_then_solve(self.args, FakePanel(['yes']), self.root / 'out')
             self.assertFalse(any(isinstance(item, tuple) for item in state))
 
-    def test_rejected_turn_stops_with_no_completion_event(self):
+    def test_rejected_turn_stops_before_later_dispatch(self):
         state = []
         with patch.object(panel, 'run_scan', self.fake_scan(state)), \
              patch.object(panel.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")):
             with self.assertRaises(TurnNotAccepted):
                 panel.scan_then_solve(self.args, FakePanel(['yes', 'no']), self.root / 'out')
-        self.assertNotIn('solve_completed', state)
         self.assertEqual(len([s for s in state if isinstance(s, tuple)]), 1)
 
     def test_input_requires_released_button_and_debounces(self):
@@ -108,7 +107,7 @@ class PanelTest(unittest.TestCase):
     def test_motor_preflight_rejection_does_not_open_port(self):
         with patch.object(panel, 'open_serial') as opened:
             with self.assertRaises(RuntimeError):
-                panel.motor_test(self.args, FakePanel(['no']), self.root / 'out', 'U', 90)
+                panel.motor_test(self.args, FakePanel(['no']), 'U', 90)
         opened.assert_not_called()
 
     def test_guard_blocks_changed_or_unsafe_switch_before_dispatch(self):

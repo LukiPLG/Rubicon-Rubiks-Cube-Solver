@@ -1,7 +1,7 @@
 """Execution sequencing against injected, qualified bench interfaces.
 
 This module never opens a device. A caller must own the bench for the complete
-invocation and provide durable evidence storage and independent observations.
+invocation and provide independent observations.
 """
 from dataclasses import dataclass
 import sys
@@ -53,7 +53,7 @@ def restoration_moves(plan):
     return moves
 
 
-def execute_scan_and_restore(plan, bench, record, centers, *, safe=False, initial_check=None):
+def execute_scan_and_restore(plan, bench, centers, *, safe=False, initial_check=None):
     """Scan then restore only while the operator reports the state is known.
 
     Operator checks are not camera evidence or a physical validation claim.
@@ -63,11 +63,9 @@ def execute_scan_and_restore(plan, bench, record, centers, *, safe=False, initia
     bench.preflight_restoration(plan)
     if initial_check is None:
         initial_check = bench.capture_initial_state()
-    _require_state_check(initial_check, record, 'initial_state_check')
-    observations = execute_scan(plan, bench, record, safe=safe, assume_fresh=True)
+    _require_state_check(initial_check)
+    observations = execute_scan(plan, bench, safe=safe, assume_fresh=True)
     result = reconstruct(plan, observations, centers)
-    record({'event': 'reconstruction', 'status': result['status'],
-            'problems': result['problems'], 'legality_issues': result.get('legality_issues')})
     if result['status'] != 'COMPLETE_UNVERIFIED':
         raise ReviewRequired('scan reconstruction is incomplete or invalid; restoration blocked')
     initial = Cube.from_facelets(facelet_string(result['facelets']))
@@ -76,9 +74,8 @@ def execute_scan_and_restore(plan, bench, record, centers, *, safe=False, initia
         for entry in step['moves_before_capture']:
             predicted = predicted.turn(LogicalMove(entry['face'], entry['quarter_turns']))
     scan_end = bench.verify_scan_end(predicted)
-    _require_state_check(scan_end, record, 'scan_end_check')
+    _require_state_check(scan_end)
     for index, move in enumerate(moves, 1):
-        record({'event': 'restore_move_requested', 'index': index, 'move': str(move), 'safe': safe})
         if safe:
             angle = {1: 90, 2: 180, 3: -90}[move.quarter_turns]
             print(f'Intended restoration move {index}/{len(moves)}: {move} ({angle:+d}°)',
@@ -86,35 +83,29 @@ def execute_scan_and_restore(plan, bench, record, centers, *, safe=False, initia
         evidence = bench.rotate(move, safe=safe)
         if not isinstance(evidence, MoveEvidence):
             raise ReviewRequired('missing correlated restoration move evidence')
-        record({'event': 'restore_move_observed', 'index': index, 'move': str(move),
-                'completed': evidence.completed, 'physical_agreement': evidence.physical_agreement,
-                'evidence_id': evidence.evidence_id})
         if evidence.completed is not True or evidence.physical_agreement is not True or not evidence.evidence_id:
             raise ReviewRequired('restoration completion or physical agreement is unverified')
     verification = bench.verify_restoration(initial)
-    _require_state_check(verification, record, 'restoration_check')
+    _require_state_check(verification)
     return result
 
 
-def _require_state_check(check, record, event):
+def _require_state_check(check):
     if not isinstance(check, OperatorStateCheck):
         raise ReviewRequired('missing operator physical state check')
-    record({'event': event, 'accepted': check.accepted,
-            'checkpoint_id': check.checkpoint_id, 'source': 'OPERATOR_OBSERVATION'})
     if check.accepted is not True or not check.checkpoint_id:
         raise ReviewRequired('physical state is uncertain; operator review required')
 
 
-def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
+def execute_scan(plan, bench, *, safe=False, assume_fresh=False):
     """Sequence one attended scan, stopping at first doubt.
 
     ``bench.preflight(plan)`` checks the adapter configuration;
     ``bench.capture(step)`` returns CaptureEvidence; ``bench.rotate(move, safe=safe)`` is blocking and returns MoveEvidence.
     Safe mode prints the intended move; independently established physical
-    agreement is always required. Evidence
-    IDs refer to raw artifacts retained by the adapter. ``record(event)`` must
-    durably preserve each event before returning. Exceptions stop execution; no
-    retry or restoration is attempted. This function does not qualify adapters.
+    agreement is always required. Evidence IDs refer to raw artifacts retained
+    by the adapter. Exceptions stop execution; no retry or restoration is
+    attempted. This function does not qualify adapters.
     """
     steps = plan['steps']
     if not steps or [step['step'] for step in steps] != list(range(len(steps))):
@@ -127,25 +118,17 @@ def execute_scan(plan, bench, record, *, safe=False, assume_fresh=False):
     seen = {}
     for step, step_moves in zip(steps, moves):
         for move in step_moves:
-            record({'event': 'move_requested', 'step': step['step'], 'move': str(move), 'safe': safe})
             if safe:
                 angle = {1: 90, 2: 180, 3: -90}[move.quarter_turns]
                 print(f'Intended logical move: {move} ({angle:+d}°)', file=sys.stderr, flush=True)
             evidence = bench.rotate(move, safe=safe)
             if not isinstance(evidence, MoveEvidence):
                 raise ReviewRequired('missing correlated move evidence')
-            record({'event': 'move_observed', 'step': step['step'], 'move': str(move),
-                    'completed': evidence.completed, 'physical_agreement': evidence.physical_agreement,
-                    'evidence_id': evidence.evidence_id})
             if evidence.completed is not True or evidence.physical_agreement is not True or not evidence.evidence_id:
                 raise ReviewRequired('move completion or physical agreement is unverified')
         capture = bench.capture(step['step'])
         if not isinstance(capture, CaptureEvidence):
             raise ReviewRequired('missing capture evidence')
-        record({'event': 'capture_observed', 'step': step['step'], 'evidence_id': capture.evidence_id,
-                'fresh_after_barrier': capture.fresh_after_barrier, 'freshness_assumed': assume_fresh,
-                'visibility_verified': capture.visibility_verified,
-                'observations': capture.observations})
         if ((capture.fresh_after_barrier is not True and not assume_fresh) or capture.visibility_verified is not True
                 or not capture.evidence_id):
             raise ReviewRequired('capture freshness or required visibility is unverified')

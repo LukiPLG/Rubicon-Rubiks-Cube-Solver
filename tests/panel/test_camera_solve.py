@@ -11,7 +11,7 @@ from tools import solve
 
 
 class CameraSolveTest(unittest.TestCase):
-    def test_camera_result_is_executed_after_explicit_confirmation(self):
+    def test_camera_result_keeps_state_and_per_turn_confirmations(self):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
         sent = []
         class Controller:
@@ -28,30 +28,36 @@ class CameraSolveTest(unittest.TestCase):
             scan = folder / 'scan.json'
             scan.write_text(json.dumps({'source': 'camera', 'status': 'COMPLETE_UNVERIFIED',
                                         'facelets': cube.to_facelets()}))
-            out = folder / 'solve'
             with patch.object(solve.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")), \
                  patch('sys.stdin', SimpleNamespace(isatty=lambda: True)), \
-                 patch('builtins.input', side_effect=['yes', 'yes', 'yes', 'yes']), \
+                 patch('builtins.input', side_effect=['y', 'y', 'y']), \
                  patch('RPI.communication.transmitter.open_serial', open_fake):
-                self.assertEqual(solve.main([str(scan), '--safe', '--output-dir', str(out)]), 0)
-            events = [json.loads(line) for line in (out / 'events.jsonl').read_text().splitlines()]
+                self.assertEqual(solve.main([str(scan), '--safe']), 0)
         self.assertEqual(len(sent), 1)
         self.assertTrue(sent[0][1])
-        self.assertEqual(events[0]['scan_source'], 'camera-initial-state')
-        self.assertEqual(events[0]['camera_state_confirmation'], 'operator confirmed')
-        self.assertEqual(events[-1]['physical_status'], 'HARDWARE_PENDING')
 
-    def test_unsolved_execution_without_safe_is_rejected(self):
+    def test_unsolved_execution_without_safe_keeps_turn_confirmation(self):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
+        sent = []
+        class Controller:
+            def send_batch(self, commands, *, safe=False, accept=None):
+                sent.append((commands, safe))
+
+        @contextmanager
+        def open_fake(port):
+            yield Controller()
+
         with tempfile.TemporaryDirectory() as folder:
             scan = Path(folder) / 'scan.json'
-            scan.write_text(json.dumps({'source': 'camera', 'status': 'COMPLETE_UNVERIFIED',
+            scan.write_text(json.dumps({'source': 'manual', 'status': 'COMPLETE_UNVERIFIED',
                                         'facelets': cube.to_facelets()}))
             with patch.object(solve.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")), \
-                 patch('RPI.communication.transmitter.open_serial') as opened:
-                with self.assertRaises(SystemExit):
-                    solve.main([str(scan)])
-            opened.assert_not_called()
+                 patch('sys.stdin', SimpleNamespace(isatty=lambda: True)), \
+                 patch('builtins.input', return_value='y'), \
+                 patch('RPI.communication.transmitter.open_serial', open_fake):
+                self.assertEqual(solve.main([str(scan)]), 0)
+            self.assertEqual(len(sent), 1)
+            self.assertFalse(sent[0][1])
 
     def test_denied_locked_confirmation_blocks_dispatch(self):
         cube = Cube.solved().apply(MoveSequence.parse('U'))
@@ -66,10 +72,10 @@ class CameraSolveTest(unittest.TestCase):
                                         'facelets': cube.to_facelets()}))
             with patch.object(solve.RubiksSolver, 'plan', return_value=MoveSequence.parse("U'")), \
                  patch('sys.stdin', SimpleNamespace(isatty=lambda: True)), \
-                 patch('builtins.input', side_effect=['yes', 'yes', 'no']), \
+                 patch('builtins.input', side_effect=['y', 'no']), \
                  patch('RPI.communication.transmitter.open_serial', open_fake):
                 with self.assertRaises(SystemExit):
-                    solve.main([str(scan), '--safe', '--output-dir', str(Path(folder) / 'out')])
+                    solve.main([str(scan), '--safe'])
         controller.send_batch.assert_not_called()
 
 

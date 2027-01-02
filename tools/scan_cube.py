@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import secrets
 import sys
-import subprocess
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +18,7 @@ def main(argv=None):
     parser.add_argument('--plan', type=Path, default=ROOT / 'config/scan/d-bottom-d9-hidden.simulated.json')
     parser.add_argument('--output-dir', type=Path, help='new directory for evidence (default: unique scan-run directory)')
     parser.add_argument('--safe', action='store_true',
-                        help='run an attended scan with per-turn inspection')
+                        help='enable UART safe mode for the attended scan')
     parser.add_argument('--preview', action='store_true', help='show the plan without opening devices')
     parser.add_argument('-v', '--verbose', action='store_true',
                         help='print the scanned region colors for each capture to stderr')
@@ -76,14 +75,6 @@ def main(argv=None):
         parser.exit(2, f'Scan failed: {exc}\n')
 
 
-def print_verbose_event(event, *, stream=None):
-    """Print one compact line per capture. Full evidence remains in the log."""
-    if event.get('event') == 'color_classification':
-        colors = ' '.join(f"{region}={item['color']}"
-                          for region, item in event['observations'].items())
-        print(f"Step {event['step']:02d}: {colors}", file=stream or sys.stderr, flush=True)
-
-
 def resolve_ports(camera_override=None, motor_override=None):
     """Resolve configured device paths without opening either device."""
     sys.path.insert(0, str(ROOT))
@@ -96,6 +87,8 @@ def resolve_ports(camera_override=None, motor_override=None):
 def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
     # All checks before opening either device. The plan/profile gates must not be
     # satisfied by changing status fields without the corresponding evidence.
+    if ask is None and not sys.stdin.isatty():
+        raise ValueError('hardware scan requires an attended operator terminal')
     sys.path.insert(0, str(ROOT))
     from PIL import Image
     from RPI.communication.transmitter import open_serial
@@ -122,90 +115,47 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
     bench_options = {'settle_seconds': args.settle_seconds, 'regions': regions, 'verbose': args.verbose}
     if ask is not None:
         bench_options['ask'] = ask
-    bench = PhysicalBench(plan, profile, None, None, args.output_dir, lambda event: None,
-                          **bench_options)
+    bench = PhysicalBench(plan, profile, None, None, args.output_dir, **bench_options)
     bench.preflight(plan)
     if profile.get('status') == 'BENCH_VERIFIED':
         region_hash = hashlib.sha256(regions_path.read_bytes()).hexdigest()
         if profile.get('verified_regions_sha256') != region_hash:
             raise ValueError('region configuration does not match the commissioned color profile')
     bench.preflight_restoration(plan)
-    if ask is None and not sys.stdin.isatty():
-        raise ValueError('hardware scan requires an attended operator terminal')
     print('Attended experimental scan:', plan['plan_id'], flush=True)
     print('Evidence directory:', args.output_dir, flush=True)
     moves = [m for step in plan['steps'] for m in step['moves_before_capture']]
     camera_device, motor_device = resolve_ports(args.camera_port, args.motor_port)
+    # Confirm the initial physical state before opening serial, which may reset the Uno.
+    initial_check = bench.capture_initial_state()
+    if initial_check.accepted is not True or not initial_check.checkpoint_id:
+        raise RuntimeError('initial physical state is uncertain; operator review required')
     args.output_dir.mkdir(parents=False, exist_ok=False)
-    with (args.output_dir / 'events.jsonl').open('x') as log:
-        def record(event):
-            log.write(json.dumps({'recorded_at_utc': datetime.now(timezone.utc).isoformat(), **event}) + '\n')
-            log.flush()
-            os.fsync(log.fileno())
-            if args.verbose:
-                print_verbose_event(event)
-        def sha(path):
-            return hashlib.sha256(path.read_bytes()).hexdigest()
-        identities = {str(path): sha(path) for path in (
-            args.plan, args.profile, args.centers, ROOT / 'config/actuator.rubik-rpi.json',
-            ROOT / 'RPI/scan/executor.py', ROOT / 'RPI/scan/physical.py',
-            ROOT / 'RPI/scan/reconstruct.py', ROOT / 'RPI/vision/colors.py',
-            ROOT / 'RPI/vision/profiles.py', ROOT / 'RPI/vision/esp32_usb.py', ROOT / 'RPI/communication/transmitter.py',
-            ROOT / 'RPI/communication/link.py', Path(__file__).resolve())}
-        identities[str(regions_path)] = sha(regions_path)
-        if args.camera_port is None:
-            identities[str(ROOT / 'config/camera.rubik-rpi.json')] = sha(ROOT / 'config/camera.rubik-rpi.json')
-        if args.motor_port is None:
-            identities[str(ROOT / 'config/motor.rubik-rpi.json')] = sha(ROOT / 'config/motor.rubik-rpi.json')
-        def git(*arguments):
-            try:
-                return subprocess.run(['git', '-C', str(ROOT), *arguments], check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            except (OSError, subprocess.CalledProcessError):
-                return None
-        record({'event': 'run_started', 'plan_id': plan['plan_id'], 'profile_id': profile['id'],
-                'input_and_source_sha256': identities, 'git_commit': git('rev-parse', 'HEAD'),
-                'working_tree': git('status', '--porcelain', '--untracked-files=all'),
-                'camera_port': camera_device, 'motor_port': motor_device,
-                'freshness': 'UNVERIFIED_ASSUMED', 'settle_seconds': args.settle_seconds,
-                'safe': args.safe, 'preflight_checks': 'passed'})
-        bench.record = record
-        try:
-            # Confirm the initial physical state before opening serial, which may reset the Uno.
+    # open_serial holds the cooperative bench lock throughout both device sessions.
+    with open_serial(motor_device) as controller:
+        with serial.Serial(camera_device, BAUD_RATE, timeout=15, write_timeout=15, exclusive=True) as camera:
+            if wrap_controller is not None:
+                controller = wrap_controller(controller)
+            bench.controller, bench.camera = controller, camera
+            # The first check precedes opening serial (which may reset the Uno).
+            # Recheck under the held bench lock before any commanded movement.
             initial_check = bench.capture_initial_state()
             if initial_check.accepted is not True or not initial_check.checkpoint_id:
-                raise RuntimeError('initial physical state is uncertain; operator review required')
-            # open_serial holds the cooperative bench lock throughout both device sessions.
-            with open_serial(motor_device) as controller:
-                with serial.Serial(camera_device, BAUD_RATE, timeout=15, write_timeout=15, exclusive=True) as camera:
-                    if wrap_controller is not None:
-                        controller = wrap_controller(controller)
-                    bench.controller, bench.camera = controller, camera
-                    # The first check precedes opening serial (which may reset the Uno).
-                    # Recheck under the held bench lock before any commanded movement.
-                    initial_check = bench.capture_initial_state()
-                    if initial_check.accepted is not True or not initial_check.checkpoint_id:
-                        raise RuntimeError('locked initial physical state is uncertain; operator review required')
-                    result = execute_scan_and_restore(plan, bench, record, centers, safe=args.safe,
-                                                      initial_check=initial_check)
-                    result['status_physical'] = 'HARDWARE_PENDING'
-                    result['bench_state'] = 'operator accepted restoration; physical validation pending'
-                    result_path = args.output_dir / 'result.json'
-                    with result_path.open('x') as output:
-                        json.dump(result, output, indent=2)
-                        output.write('\n')
-                        output.flush()
-                        os.fsync(output.fileno())
-                    record({'event': 'scan_completed', 'status': result['status'],
-                            'freshness': result['freshness'], 'restoration': 'operator accepted; physically unvalidated'})
-                    if after_scan is not None:
-                        after_scan(result_path, controller, bench, record)
-            print(json.dumps(result, indent=2))
-            return 0 if result['status'] == 'COMPLETE_UNVERIFIED' else 1
-        except BaseException as exc:
-            record({'event': 'scan_stopped', 'error': str(exc), 'review': 'REQUIRED',
-                    'restoration': 'incomplete or not attempted; inspect event log'})
-            raise
+                raise RuntimeError('locked initial physical state is uncertain; operator review required')
+            result = execute_scan_and_restore(plan, bench, centers, safe=args.safe,
+                                              initial_check=initial_check)
+            result['status_physical'] = 'HARDWARE_PENDING'
+            result['bench_state'] = 'operator accepted restoration; physical validation pending'
+            result_path = args.output_dir / 'result.json'
+            with result_path.open('x') as output:
+                json.dump(result, output, indent=2)
+                output.write('\n')
+                output.flush()
+                os.fsync(output.fileno())
+            if after_scan is not None:
+                after_scan(result_path, controller, bench)
+    print(json.dumps(result, indent=2))
+    return 0 if result['status'] == 'COMPLETE_UNVERIFIED' else 1
 
 
 if __name__ == '__main__':

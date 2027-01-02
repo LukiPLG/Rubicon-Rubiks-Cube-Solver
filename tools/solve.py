@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""Plan a cube solution or run a reviewed, attended solve in safe mode."""
+"""Plan a cube solution or run an attended solve with turn inspection."""
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
-import secrets
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +37,7 @@ def describe_move(move):
     return f'{move} ({face} face, {turn}, viewed from outside the face)'
 
 
-def execute_attended(cube, moves, transmitter, controller, record, accept, safe_mode):
+def execute_attended(cube, moves, transmitter, controller, accept, safe_mode):
     """Sequence individual turns with an operator checkpoint after each one."""
     from RPI.domain import MoveSequence
     if not isinstance(cube, Cube) or not isinstance(moves, MoveSequence):
@@ -49,26 +45,18 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
     CubeValidator().require_valid(cube)
     if not cube.apply(moves).is_solved:
         raise ValueError('move sequence does not solve the supplied cube')
-    if not callable(record) or not callable(accept):
-        raise TypeError('durable record and physical acceptance callbacks are required')
+    if not callable(accept):
+        raise TypeError('physical acceptance callback is required')
     commands = [transmitter.rotate(move.face.value,
                 {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
                 for move in moves]
     predicted = cube
     for index, (move, command) in enumerate(zip(moves, commands), 1):
         next_predicted = predicted.turn(move)
-        record({'event': 'move_requested', 'index': index, 'move': str(move),
-                'command': command, 'predicted_before': predicted.to_facelets(),
-                'predicted_after': next_predicted.to_facelets()})
         print(f'Intended move {index}/{len(moves)}: {describe_move(move)}', flush=True)
 
-        def accept_turn(completed_command):
-            record({'event': 'pulse_completed', 'index': index, 'move': str(move),
-                    'command': completed_command, 'physical_agreement': 'UNVERIFIED'})
-            accepted = accept(move, next_predicted) is True
-            record({'event': 'operator_turn_review', 'index': index,
-                    'move': str(move), 'accepted': accepted})
-            return accepted
+        def accept_turn(_completed_command):
+            return accept(move, next_predicted) is True
 
         controller.send_batch([command], safe=safe_mode, accept=accept_turn if safe_mode else None)
         if not safe_mode and not accept_turn(command):
@@ -77,20 +65,17 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
     return predicted
 
 
-def ask_yes(prompt):
+def ask_y(prompt):
     try:
-        return input(prompt).strip().lower() == 'yes'
+        return input(prompt).strip().lower() == 'y'
     except EOFError:
         return False
 
 
 def run(args, cube, solution):
     from RPI.communication.transmitter import CommandTransmitter, motor_port, open_serial
-    from RPI.communication.link import MotionUncertain
     if not sys.stdin.isatty():
         raise ValueError('hardware execution requires an attended operator terminal')
-    if args.output_dir is None:
-        raise ValueError('--output-dir is required for hardware execution')
     actuator_path = ROOT / 'config/actuator.rubik-rpi.json'
     actuator_bytes = actuator_path.read_bytes()
     actuator = json.loads(actuator_bytes)
@@ -99,87 +84,42 @@ def run(args, cube, solution):
     transmitter = CommandTransmitter(actuator)
     for move in solution:
         transmitter.rotate(move.face.value, {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
-    if args.output_dir.exists():
-        raise ValueError('output directory already exists; choose a new directory')
     port = args.motor_port if args.motor_port is not None else motor_port()
-    print('Run directory:', args.output_dir, flush=True)
     if getattr(args, 'scan_source', None) == 'camera-initial-state':
         print('The camera result describes the pre-scan cube; restoration and subsequent handling '
               'are not established by this file.', flush=True)
-        if not ask_yes('Independently verify that the present cube and gripper state matches the '
-                       'displayed scan and required pose. Type yes to confirm: '):
+        if not ask_y('Independently verify that the present cube and gripper state matches the '
+                     'displayed scan and required pose. Type y to confirm: '):
             raise ValueError('current physical state not established; no device was opened')
     if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
         raise ValueError('scan file changed after planning; no device was opened')
     if actuator_path.read_bytes() != actuator_bytes:
         raise ValueError('actuator profile changed after planning; no device was opened')
-    args.output_dir.mkdir(parents=False, exist_ok=False)
-    with (args.output_dir / 'events.jsonl').open('x') as log:
-        def record(event):
-            log.write(json.dumps({'recorded_at_utc': datetime.now(timezone.utc).isoformat(), **event}) + '\n')
-            log.flush()
-            os.fsync(log.fileno())
-        def sha(path):
-            return hashlib.sha256(path.read_bytes()).hexdigest()
-        def git(*args):
-            try:
-                return subprocess.run(['git', '-C', str(ROOT), *args], check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            except (OSError, subprocess.CalledProcessError):
-                return None
-        paths = [args.scan, actuator_path, Path(__file__).resolve(),
-                 ROOT / 'RPI/communication/transmitter.py', ROOT / 'RPI/communication/link.py']
-        if args.motor_port is None:
-            paths.append(ROOT / 'config/motor.rubik-rpi.json')
-        record({'event': 'run_started', 'input_facelets': cube.to_facelets(),
-                'solution': str(solution), 'move_budget': len(solution), 'motor_port': port,
-                'input_and_source_sha256': {str(p): sha(p) for p in paths},
-                'git_commit': git('rev-parse', 'HEAD'),
-                'working_tree': git('status', '--porcelain', '--untracked-files=all'),
-                'preflight': 'checks passed', 'scan_source': getattr(args, 'scan_source', None),
-                'camera_state_confirmation': 'operator confirmed' if getattr(args, 'scan_source', None) == 'camera-initial-state' else None,
-                'physical_status': 'HARDWARE_PENDING'})
-        def accept(move, predicted):
-            print(f'Pulse complete; inspect intended move: {describe_move(move)}', flush=True)
-            print('Predicted facelets after turn:', predicted.to_facelets(), flush=True)
-            return ask_yes('Inspect the layer endpoint and clearance. Type yes only if the expected physical result is established: ')
-        try:
-            with open_serial(port) as controller:
-                if getattr(args, 'scan_source', None) == 'camera-initial-state':
-                    confirmed = ask_yes('With bench ownership held, recheck that the present cube and '
-                                        'gripper state matches the camera scan and required pose. '
-                                        'Type yes to confirm: ')
-                    record({'event': 'locked_camera_state_check', 'accepted': confirmed,
-                            'source': 'OPERATOR_OBSERVATION'})
-                    if not confirmed:
-                        raise ValueError('locked camera state not established; review required')
-                    if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
-                        raise ValueError('scan file changed after planning; no motion sent')
-                execute_attended(cube, solution, transmitter, controller, record, accept, args.safe)
-            record({'event': 'sequence_completed', 'physical_status': 'HARDWARE_PENDING',
-                    'gripper_release': 'not attempted'})
-            print('Sequence completed with operator acceptance. Physical validation remains pending; gripper release not attempted.')
-        except BaseException as exc:
-            details = {'event': 'run_stopped', 'error': str(exc), 'review': 'REQUIRED',
-                       'gripper_release': 'not attempted'}
-            if isinstance(exc, MotionUncertain):
-                details.update(completed=exc.completed, command=exc.command)
-            record(details)
-            raise
+    def accept(move, predicted):
+        print(f'Pulse complete; inspect intended move: {describe_move(move)}', flush=True)
+        print('Predicted facelets after turn:', predicted.to_facelets(), flush=True)
+        return ask_y('Inspect the layer endpoint and clearance. Type y only if the expected physical result is established: ')
+    with open_serial(port) as controller:
+        if getattr(args, 'scan_source', None) == 'camera-initial-state':
+            confirmed = ask_y('With bench ownership held, recheck that the present cube and '
+                              'gripper state matches the camera scan and required pose. '
+                              'Type y to confirm: ')
+            if not confirmed:
+                raise ValueError('locked camera state not established; review required')
+            if hashlib.sha256(args.scan.read_bytes()).hexdigest() != args.scan_sha256:
+                raise ValueError('scan file changed after planning; no motion sent')
+        execute_attended(cube, solution, transmitter, controller, accept, args.safe)
+    print('Sequence completed with operator acceptance. Physical validation remains pending; gripper release not attempted.')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scan', type=Path, help='manual scan JSON or normal scan result.json')
-    parser.add_argument('--safe', action='store_true', help='run an attended solve with per-turn inspection')
+    parser.add_argument('--safe', action='store_true', help='enable UART safe mode during the attended solve')
     parser.add_argument('--preview', action='store_true', help='plan without opening devices')
-    parser.add_argument('--output-dir', type=Path, help='new directory for the run log')
     parser.add_argument('--motor-port', help='override configured motor controller port')
     args = parser.parse_args(argv)
     run_requested = not args.preview
-    if run_requested and args.output_dir is None:
-        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        args.output_dir = Path.cwd() / f'solve-run-{stamp}-{secrets.token_hex(4)}'
     try:
         args.scan_sha256 = hashlib.sha256(args.scan.read_bytes()).hexdigest()
         cube, source = load_scan(args.scan)

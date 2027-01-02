@@ -27,29 +27,25 @@ class FakeBench:
 
 class ExecutorTest(unittest.TestCase):
     def test_orders_blocking_moves_and_captures(self):
-        bench, records = FakeBench(), []
-        observations = execute_scan(PLAN, bench, records.append)
+        bench = FakeBench()
+        observations = execute_scan(PLAN, bench)
         self.assertEqual(bench.calls, ['preflight', 'capture0', 'rotateD', 'capture1'])
         self.assertEqual(len(observations), 2)
-        self.assertEqual([event['event'] for event in records],
-                         ['capture_observed', 'move_requested', 'move_observed', 'capture_observed'])
     def test_unverified_capture_stops_before_motion(self):
-        bench, records = FakeBench(), []
+        bench = FakeBench()
         bench.fresh = False
         with self.assertRaises(ReviewRequired):
-            execute_scan(PLAN, bench, records.append)
+            execute_scan(PLAN, bench)
         self.assertEqual(bench.calls, ['preflight', 'capture0'])
-        self.assertFalse(records[-1]['fresh_after_barrier'])
     def test_unverified_move_stops_before_capture(self):
-        bench, records = FakeBench(), []
+        bench = FakeBench()
         bench.agreement = False
         with self.assertRaises(ReviewRequired):
-            execute_scan(PLAN, bench, records.append)
+            execute_scan(PLAN, bench)
         self.assertEqual(bench.calls, ['preflight', 'capture0', 'rotateD'])
-        self.assertFalse(records[-1]['physical_agreement'])
 
     def test_conflict_blocks_later_moves(self):
-        bench, records = FakeBench(), []
+        bench = FakeBench()
         original_capture = bench.capture
         def capture(step):
             result = original_capture(step)
@@ -62,13 +58,13 @@ class ExecutorTest(unittest.TestCase):
                           {'step': 2, 'moves_before_capture': [{'face': 'D', 'quarter_turns': 1}],
                            'sample_to_initial_facelet': {'a': 'D3'}}]}
         with self.assertRaises(ReviewRequired):
-            execute_scan(plan, bench, records.append)
+            execute_scan(plan, bench)
         self.assertEqual(bench.calls, ['preflight', 'capture0', 'capture1'])
 
     def test_safe_prints_move_before_blocking_rotation(self):
         import contextlib
         import io
-        bench, records, output = FakeBench(), [], io.StringIO()
+        bench, output = FakeBench(), io.StringIO()
         original_rotate = bench.rotate
         def rotate(move, *, safe):
             self.assertTrue(safe)
@@ -76,15 +72,14 @@ class ExecutorTest(unittest.TestCase):
             return original_rotate(move, safe=safe)
         bench.rotate = rotate
         with contextlib.redirect_stderr(output):
-            execute_scan(PLAN, bench, records.append, safe=True)
+            execute_scan(PLAN, bench, safe=True)
         self.assertIn('Intended logical move: D (+90°)', output.getvalue())
 
-    def test_experimental_freshness_assumption_is_recorded(self):
-        bench, records = FakeBench(), []
+    def test_experimental_freshness_assumption_allows_capture(self):
+        bench = FakeBench()
         bench.fresh = False
-        execute_scan(PLAN, bench, records.append, assume_fresh=True)
-        captures = [item for item in records if item['event'] == 'capture_observed']
-        self.assertTrue(all(not item['fresh_after_barrier'] and item['freshness_assumed'] for item in captures))
+        observations = execute_scan(PLAN, bench, assume_fresh=True)
+        self.assertEqual(len(observations), 2)
 
 
 class RestorationTest(unittest.TestCase):
@@ -92,7 +87,6 @@ class RestorationTest(unittest.TestCase):
         self.plan = dict(PLAN, restore_moves=[{'face': 'D', 'quarter_turns': 3}])
         self.result = {'status': 'COMPLETE_UNVERIFIED', 'problems': {}, 'legality_issues': [],
                        'facelets': Cube.solved().to_facelets()}
-        self.records = []
         self.bench = FakeBench()
         self.bench.preflight_restoration = lambda plan: self.bench.calls.append('restore_preflight')
         self.bench.capture_initial_state = lambda: OperatorStateCheck(True, 'initial')
@@ -101,14 +95,12 @@ class RestorationTest(unittest.TestCase):
 
     def run_plan(self):
         with patch('RPI.scan.executor.reconstruct', return_value=self.result):
-            return execute_scan_and_restore(self.plan, self.bench, self.records.append, {}, safe=True)
+            return execute_scan_and_restore(self.plan, self.bench, {}, safe=True)
 
     def test_scan_then_inverse_then_independent_final_check(self):
         self.assertIs(self.run_plan(), self.result)
         self.assertEqual(self.bench.calls,
                          ['restore_preflight', 'preflight', 'capture0', 'rotateD', 'capture1', "rotateD'"])
-        self.assertEqual([x['event'] for x in self.records][-3:],
-                         ['restore_move_requested', 'restore_move_observed', 'restoration_check'])
 
     def test_invalid_inverse_refuses_before_scan(self):
         self.plan['restore_moves'] = [{'face': 'D', 'quarter_turns': 1}]
@@ -190,7 +182,6 @@ class RestorationTest(unittest.TestCase):
                 return OperatorStateCheck(self.cube == initial, 'simulated-final')
 
         bench = SimulatedBench()
-        result = execute_scan_and_restore(plan, bench, self.records.append, colors)
+        result = execute_scan_and_restore(plan, bench, colors)
         self.assertEqual(facelet_string(result['facelets']), initial.to_facelets())
         self.assertEqual(bench.cube, initial)
-        self.assertEqual(sum(event['event'] == 'restore_move_observed' for event in self.records), 20)

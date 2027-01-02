@@ -1,8 +1,8 @@
 """Attended experimental bench adapter; caller holds the shared bench lock."""
-import hashlib
 import io
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -14,13 +14,13 @@ from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, record, *, settle_seconds=0, regions=None, verbose=False, ask=None):
+    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
         self.ask = ask if ask is not None else lambda prompt: input(prompt)
         self.controller, self.camera = controller, camera
-        self.output_dir, self.record = Path(output_dir), record
+        self.output_dir = Path(output_dir)
         self.settle_seconds = settle_seconds
         actuator_path = Path(__file__).resolve().parents[2] / "config/actuator.rubik-rpi.json"
         self.actuator = json.loads(actuator_path.read_text())
@@ -36,7 +36,7 @@ class PhysicalBench:
             self.transmitter.rotate(move.face.value, {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
 
     def _operator_state_check(self, checkpoint, expected=None):
-        """Record an operator's local observation, not a hardware validation."""
+        """Ask for an operator's local observation, not hardware validation."""
         print(f'Physical state checkpoint: {checkpoint}.', flush=True)
         if expected is not None:
             print('Expected logical facelets (URFDLB):', expected.to_facelets(), flush=True)
@@ -48,9 +48,6 @@ class PhysicalBench:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
-        self.record({'event': 'operator_state_review', 'checkpoint': checkpoint,
-                     'answer': answer, 'verification': 'OPERATOR_OBSERVATION',
-                     'expected_facelets': expected.to_facelets() if expected is not None else None})
         return OperatorStateCheck(answer == 'yes', f'operator-{checkpoint}')
 
     def capture_initial_state(self):
@@ -86,8 +83,6 @@ class PhysicalBench:
                 answer = self.ask(prompt).strip().lower()
             except EOFError:
                 answer = ''
-            self.record({'event': 'operator_turn_review', 'move': str(move), 'answer': answer,
-                         'evidence_id': evidence_id})
             return answer == 'y'
         self.controller.send_batch([command], safe=safe, accept=accept if safe else None)
         # Keep the physical checkpoint in both modes. Safe mode holds the link
@@ -105,17 +100,16 @@ class PhysicalBench:
             file.write(result.jpeg)
             file.flush()
             os.fsync(file.fileno())
-        self.record({'event': 'camera_raw', 'image': str(path), 'protocol': result.protocol,
-                     'freshness': result.freshness, 'sha256': hashlib.sha256(result.jpeg).hexdigest()})
         with Image.open(io.BytesIO(result.jpeg)) as image:
             observations = classify(image, self.profile, self.regions, verbose=self.verbose)
-        self.record({'event': 'color_classification', 'step': step, 'image': str(path),
-                     'observations': observations})
+        if self.verbose:
+            colors = ' '.join(f"{region}={item['color']}"
+                              for region, item in observations.items())
+            print(f"Step {step:02d}: {colors}", file=sys.stderr, flush=True)
         prompt = (f'Inspect {path} and its sample regions. Are all required patches visible and usable? '
                   'Type yes only if verified: ')
         try:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
-        self.record({'event': 'operator_image_review', 'image': str(path), 'answer': answer})
         return CaptureEvidence(False, answer == 'yes', str(path), observations)
