@@ -14,10 +14,11 @@ from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None):
+    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None, classification_only=False):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
+        self.classification_only = classification_only
         self.ask = ask if ask is not None else lambda prompt: input(prompt)
         self.controller, self.camera = controller, camera
         self.output_dir = Path(output_dir)
@@ -109,11 +110,14 @@ class PhysicalBench:
                               for region, item in observations.items())
             print(f"Step {step:02d}: {colors}", file=sys.stderr, flush=True)
         colors = ' '.join(f"{region}={item['color']}" for region, item in observations.items())
-        prompt = (f'Classification: {colors}. Inspect {path} and its sample regions. '
+        prompt = (f'Classification: {colors}. Accept classification?' if self.classification_only else
+                  f'Classification: {colors}. Inspect {path} and its sample regions. '
                   'Are all required patches visible and usable? '
                   'Type y only if verified: ')
         try:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
             answer = ''
-        return CaptureEvidence(False, answer in ('y', 'yes'), str(path), observations)
+        accepted = answer in ('y', 'yes')
+        return CaptureEvidence(False, accepted and not self.classification_only, str(path), observations,
+                               classification_accepted=accepted and self.classification_only)

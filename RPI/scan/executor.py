@@ -30,6 +30,7 @@ class CaptureEvidence:
     visibility_verified: bool
     evidence_id: str
     observations: dict
+    classification_accepted: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ def restoration_moves(plan):
     return moves
 
 
-def execute_scan_and_restore(plan, bench, centers, *, safe=False, initial_check=None):
+def execute_scan_and_restore(plan, bench, centers, *, safe=False, initial_check=None, allow_classification_only=False):
     """Scan then restore only while the operator reports the state is known.
 
     Operator checks are not camera evidence or a physical validation claim.
@@ -64,7 +65,8 @@ def execute_scan_and_restore(plan, bench, centers, *, safe=False, initial_check=
     if initial_check is None:
         initial_check = bench.capture_initial_state()
     _require_state_check(initial_check)
-    observations = execute_scan(plan, bench, safe=safe, assume_fresh=True)
+    observations = execute_scan(plan, bench, safe=safe, assume_fresh=True,
+                                allow_classification_only=allow_classification_only)
     result = reconstruct(plan, observations, centers)
     if result['status'] != 'COMPLETE_UNVERIFIED':
         raise ReviewRequired('scan reconstruction is incomplete or invalid; restoration blocked')
@@ -97,7 +99,7 @@ def _require_state_check(check):
         raise ReviewRequired('physical state is uncertain; operator review required')
 
 
-def execute_scan(plan, bench, *, safe=False, assume_fresh=False):
+def execute_scan(plan, bench, *, safe=False, assume_fresh=False, allow_classification_only=False):
     """Sequence one attended scan, stopping at first doubt.
 
     ``bench.preflight(plan)`` checks the adapter configuration;
@@ -129,7 +131,9 @@ def execute_scan(plan, bench, *, safe=False, assume_fresh=False):
         capture = bench.capture(step['step'])
         if not isinstance(capture, CaptureEvidence):
             raise ReviewRequired('missing capture evidence')
-        if ((capture.fresh_after_barrier is not True and not assume_fresh) or capture.visibility_verified is not True
+        if ((capture.fresh_after_barrier is not True and not assume_fresh) or
+                (capture.visibility_verified is not True and
+                 not (allow_classification_only and capture.classification_accepted is True))
                 or not capture.evidence_id):
             raise ReviewRequired('capture freshness or required visibility is unverified')
         expected = set(step['sample_to_initial_facelet'])

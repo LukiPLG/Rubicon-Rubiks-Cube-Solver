@@ -182,7 +182,7 @@ def scan_then_solve(args, panel, output_dir):
     scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=panel.safe(),
         preview=False, verbose=True, profile=Path(args.colors), regions=Path(args.regions),
         centers=Path(args.centers), camera_port=args.camera_port, motor_port=args.motor_port,
-        settle_seconds=args.settle_seconds)
+        settle_seconds=args.settle_seconds, classification_only=True)
 
     def solve_handoff(path, controller, bench):
         scan_hash = file_hash(path)
@@ -235,13 +235,11 @@ def motor_test(args, panel, face, angle):
     port = args.motor_port if args.motor_port is not None else motor_port()
     print(f'Single move: face {face}, angle {angle:+d}, motor command {command}. '
           'Confirm bench ownership, local stop, pose and clearance.', flush=True)
-    if panel.ask(f'Confirm {face} {angle:+d} turn, pose, clearance and local stop.') != 'yes':
-        raise RuntimeError('preflight declined')
     if profile.read_bytes() != data:
         raise ValueError('actuator profile changed after planning')
     with open_serial(port, on_uncertain=panel.acknowledge_uncertain) as controller:
         def accept(_completed):
-            answer = panel.ask(f'Inspect face {face} turn {angle:+d} and its layer endpoint.')
+            answer = panel.ask(f'Check {face} {angle:+d}?')
             return answer == 'yes'
         safe = panel.safe()
         GuardedController(controller, panel).send_batch([command], safe=safe,
@@ -251,7 +249,6 @@ def motor_test(args, panel, face, angle):
 
 def run_panel(args, panel):
     STATE_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
-    marker = STATE_DIR / 'review-required.json'
     with (STATE_DIR / 'panel.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         face_index = angle_index = 0
@@ -259,17 +256,10 @@ def run_panel(args, panel):
         print('Controls: S2 L1 = scan + solve, L2 = face test; S1 = start.', flush=True)
         print('Safe mode starts ON. Move S3 to L1 then L2 to turn it OFF; L1 turns it ON.', flush=True)
         print('Encoder: turn to select; press to change field. S1 accepts checkpoints.', flush=True)
-        reported_lock = False
         while True:
             pressed, rotation = panel.inputs.poll()
             safe_switch = panel.update_safe_selection()
             mode, safe = panel.mode(), panel.safe()
-            if marker.exists():
-                if not reported_lock:
-                    print(f'Panel locked: inspect {marker} and follow the review workflow.', flush=True)
-                    reported_lock = True
-            else:
-                reported_lock = False
             if mode is None:
                 panel.display('SET S2: L1/L2', 'Scan / Face test')
             elif safe_switch is None:
@@ -282,52 +272,30 @@ def run_panel(args, panel):
                 else:
                     face_index = (face_index + rotation) % len(FACES)
                 panel.display(f'TEST {FACES[face_index]} {ANGLES[angle_index]:+d}',
-                              'MOTION BLOCKED' if reported_lock else
                               ('ANGLE ' if select_angle else 'FACE ') + ('SAFE' if safe else 'SAFE OFF'))
             elif mode == 'L1':
-                panel.display('SCAN + SOLVE', 'MOTION BLOCKED' if reported_lock else
-                              'S1 start ' + ('SAFE' if safe else 'OFF'))
+                panel.display('SCAN + SOLVE', 'S1 start ' + ('SAFE' if safe else 'OFF'))
             if 18 in pressed and mode in ('L1', 'L2') and safe_switch is not None:
-                if marker.exists():
-                    print(f'Panel locked: inspect {marker} and follow the review workflow.', flush=True)
-                    time.sleep(0.01)
-                    continue
                 panel.expected_mode = mode
                 panel.expected_safe_switch = safe_switch
                 output_dir = None
                 if mode == 'L1':
                     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
                     output_dir = Path(args.output_root) / f'panel-{stamp}-{secrets.token_hex(4)}'
-                # Persist before starting: interruption cannot silently clear uncertainty.
-                with marker.open('x') as pending:
-                    json.dump({'started_at_utc': timestamp(), 'mode': mode, 'safe': safe,
-                               'face': FACES[face_index] if mode == 'L2' else None,
-                               'angle': ANGLES[angle_index] if mode == 'L2' else None,
-                               'output_dir': str(output_dir) if output_dir else None,
-                               'status': 'IN_PROGRESS'}, pending)
-                    pending.flush()
-                    os.fsync(pending.fileno())
                 try:
                     if mode == 'L1':
                         result = scan_then_solve(args, panel, output_dir)
                         if result != 0:
                             raise RuntimeError(f'scan failed with status {result}')
                     else:
-                        inspected = motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
-                        if not inspected:
-                            panel.display('PULSE COMPLETE', 'MOTION BLOCKED')
-                            print('Pulse completed without a physical acceptance; preserve the marker '
-                                  f'{marker} and resolve the physical state before further motion.',
-                                  file=sys.stderr, flush=True)
-                            time.sleep(1)
-                            continue
+                        motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
                 except Exception as exc:
-                    print(f'Stopped: {exc}. Preserve evidence and review before further motion. '
-                          f'Panel marker: {marker}', file=sys.stderr, flush=True)
+                    print(f'Stopped: {exc}', file=sys.stderr, flush=True)
+                    panel.display('OPERATION FAILED', 'See diagnostics')
+                    time.sleep(1)
                     continue
-                marker.unlink()
                 panel.display('OPERATION ENDED', '')
-                summary = 'Completed with operator acceptance; physical validation pending.'
+                summary = 'Operation ended; physical validation pending.'
                 if output_dir is not None:
                     summary += f' Scan artifacts: {output_dir}'
                 print(summary, flush=True)
@@ -365,7 +333,7 @@ def main(argv=None):
         print(f'Panel error: {exc}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print('\nPanel stopped. Any review marker remains in place.', file=sys.stderr)
+        print('\nPanel stopped.', file=sys.stderr)
         return 130
 
 

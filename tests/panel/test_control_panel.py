@@ -161,15 +161,9 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(len(callbacks), 1)
         device.__exit__.assert_called_once()
 
-    def test_motor_preflight_rejection_does_not_open_port(self):
-        with patch.object(panel, 'open_serial') as opened:
-            with self.assertRaises(RuntimeError):
-                panel.motor_test(self.args, FakePanel(['no']), 'U', 90)
-        opened.assert_not_called()
-
     def test_motor_safe_off_does_not_prompt_after_turn(self):
         from unittest.mock import MagicMock
-        ui = FakePanel(['yes'], safe=False)
+        ui = FakePanel([], safe=False)
         ui.controls_unchanged = lambda: True
         controller = MagicMock()
         with patch.object(panel, 'open_serial') as opened:
@@ -177,18 +171,18 @@ class PanelTest(unittest.TestCase):
             self.assertFalse(panel.motor_test(self.args, ui, 'U', 90))
         controller.send_batch.assert_called_once()
         self.assertFalse(controller.send_batch.call_args.kwargs['safe'])
-        self.assertEqual(len(ui.prompts), 1)
+        self.assertEqual(ui.prompts, [])
 
     def test_motor_safe_on_asks_for_post_turn_acceptance(self):
         from unittest.mock import MagicMock
-        ui = FakePanel(['yes', 'yes'], safe=True)
+        ui = FakePanel(['yes'], safe=True)
         ui.controls_unchanged = lambda: True
         controller = MagicMock()
         controller.send_batch.side_effect = lambda commands, *, safe, accept: accept(commands[0])
         with patch.object(panel, 'open_serial') as opened:
             opened.return_value.__enter__.return_value = controller
             self.assertTrue(panel.motor_test(self.args, ui, 'U', 90))
-        self.assertEqual(len(ui.prompts), 2)
+        self.assertEqual(ui.prompts, ['Check U +90?'])
 
     def test_guard_blocks_changed_switch_or_inconsistent_safe_mode(self):
         class Switches:
@@ -254,7 +248,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(len([s for s in state if isinstance(s, tuple)]), 1)
         self.assertFalse(state[-1][2])
 
-    def test_failed_operation_leaves_persistent_review_marker(self):
+    def test_failed_operation_returns_to_panel(self):
         class Inputs:
             def __init__(self):
                 self.events = iter([{18}, {18}])
@@ -282,14 +276,11 @@ class PanelTest(unittest.TestCase):
             ui = FakeUI()
             with self.assertRaises(KeyboardInterrupt):
                 panel.run_panel(args, ui)
-            marker = self.root / 'state/review-required.json'
-            self.assertTrue(marker.exists())
-            self.assertIn(('SCAN + SOLVE', 'MOTION BLOCKED'), ui.screens)
-            with self.assertRaises(KeyboardInterrupt):
-                panel.run_panel(args, FakeUI())
-            self.assertEqual(run.call_count, 1)
+            self.assertFalse((self.root / 'state/review-required.json').exists())
+            self.assertIn(('OPERATION FAILED', 'See diagnostics'), ui.screens)
+            self.assertEqual(run.call_count, 2)
 
-    def test_uninspected_motor_turn_keeps_marker_and_blocks_next_start(self):
+    def test_safe_off_motor_returns_to_panel(self):
         class Inputs:
             def __init__(self):
                 self.events = iter([{18}, {18}])
@@ -313,10 +304,9 @@ class PanelTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 panel.run_panel(SimpleNamespace(output_root=self.root), ui)
         marker = self.root / 'state/review-required.json'
-        self.assertTrue(marker.exists())
-        self.assertEqual(json.loads(marker.read_text())['face'], 'U')
-        self.assertEqual(motor.call_count, 1)
-        self.assertIn(('PULSE COMPLETE', 'MOTION BLOCKED'), ui.screens)
+        self.assertFalse(marker.exists())
+        self.assertEqual(motor.call_count, 2)
+        self.assertIn(('OPERATION ENDED', ''), ui.screens)
 
 
 if __name__ == '__main__':

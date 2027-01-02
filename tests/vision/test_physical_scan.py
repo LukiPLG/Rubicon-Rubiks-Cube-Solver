@@ -64,6 +64,21 @@ class PhysicalScanTest(unittest.TestCase):
             self.assertFalse(evidence.fresh_after_barrier)
             self.assertEqual(evidence.observations['a']['color'], 'red')
 
+    def test_classification_only_does_not_claim_image_visibility(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            bench = self.make_bench(folder, Controller())
+            bench.classification_only = True
+            prompts = []
+            bench.ask = lambda prompt: prompts.append(prompt) or 'yes'
+            raw = io.BytesIO()
+            Image.new('RGB', (1, 1), 'red').save(raw, format='PNG')
+            with patch('RPI.scan.physical.capture', return_value=Capture(raw.getvalue())):
+                evidence = bench.capture(0)
+            self.assertFalse(evidence.visibility_verified)
+            self.assertTrue(evidence.classification_accepted)
+            self.assertIn('a=red', prompts[0])
+            self.assertNotIn('Inspect', prompts[0])
+
     def test_restoration_preflight_translates_moves_without_sending(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             controller = Controller()

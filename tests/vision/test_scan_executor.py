@@ -37,6 +37,18 @@ class ExecutorTest(unittest.TestCase):
         with self.assertRaises(ReviewRequired):
             execute_scan(PLAN, bench)
         self.assertEqual(bench.calls, ['preflight', 'capture0'])
+
+    def test_classification_only_requires_explicit_opt_in_and_acceptance(self):
+        bench = FakeBench()
+        bench.capture = lambda step: CaptureEvidence(True, False, f'frame{step}',
+            {'a': {'color': 'red'}}, classification_accepted=True)
+        with self.assertRaises(ReviewRequired):
+            execute_scan(PLAN, bench)
+        self.assertEqual(len(execute_scan(PLAN, bench, allow_classification_only=True)), 2)
+        bench.capture = lambda step: CaptureEvidence(True, False, f'frame{step}',
+            {'a': {'color': 'red'}})
+        with self.assertRaises(ReviewRequired):
+            execute_scan(PLAN, bench, allow_classification_only=True)
     def test_unverified_move_stops_before_capture(self):
         bench = FakeBench()
         bench.agreement = False
