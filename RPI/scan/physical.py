@@ -14,11 +14,12 @@ from RPI.vision.esp32_usb import capture
 
 
 class PhysicalBench:
-    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None, classification_only=False):
+    def __init__(self, plan, profile, controller, camera, output_dir, *, settle_seconds=0, regions=None, verbose=False, ask=None, classification_only=False, panel_mode=False):
         self.plan, self.profile = plan, profile
         self.regions = regions
         self.verbose = verbose
         self.classification_only = classification_only
+        self.panel_mode = panel_mode
         self.ask = ask if ask is not None else lambda prompt: input(prompt)
         self.controller, self.camera = controller, camera
         self.output_dir = Path(output_dir)
@@ -43,6 +44,9 @@ class PhysicalBench:
             print('Expected logical facelets (URFDLB):', expected.to_facelets(), flush=True)
         if checkpoint == 'restored':
             print('Compare the cube and gripper pose with the known initial state.', flush=True)
+        if self.panel_mode:
+            print(f'Panel: {checkpoint} state assumed under operator control.', flush=True)
+            return OperatorStateCheck(True, f'panel-assumed-{checkpoint}')
         prompt = ('Type y only if the required cube and gripper state is known, '
                   'independently checked, and consistent with the expected state: ')
         if expected is not None:
@@ -80,7 +84,8 @@ class PhysicalBench:
                                           preview=True)
         evidence_id = f'operator-turn-{self.moves:03d}'
         def accept(_command):
-            prompt = (f'Inspect the {move} turn independently, including the layer endpoint and clearance. '
+            prompt = (f'Check {move}?' if self.panel_mode else
+                      f'Inspect the {move} turn independently, including the layer endpoint and clearance. '
                       'Type y only if the expected physical result is established: ')
             try:
                 answer = self.ask(prompt).strip().lower()

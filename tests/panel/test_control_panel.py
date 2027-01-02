@@ -145,6 +145,20 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(ui.ask('Check cube before accepting'), 'yes')
         self.assertEqual(screens, [('Check cube', 'S1 NEXT'), ('before accepting', 'S1 ACCEPT')])
 
+    def test_classification_scrolls_and_accepts_with_one_press(self):
+        class Inputs:
+            armed = {18: True, 22: True}
+            events = iter([(set(), 0), ({18}, 0)])
+            def poll(self): return next(self.events)
+        ui = panel.Panel.__new__(panel.Panel)
+        ui.inputs = Inputs()
+        ui.controls_unchanged = lambda: True
+        screens = []
+        ui.display = lambda *args: screens.append(args)
+        with patch.object(panel.time, 'sleep'), patch.object(panel.time, 'monotonic', side_effect=[0, 2, 2]):
+            self.assertEqual(ui.ask('Classification: a=red b=blue'), 'yes')
+        self.assertEqual(screens, [('Classification:', 'S1 ACCEPT'), ('a=red b=blue', 'S1 ACCEPT')])
+
     def test_error_message_stays_visible_until_acknowledged(self):
         class Inputs:
             armed = {18: True}

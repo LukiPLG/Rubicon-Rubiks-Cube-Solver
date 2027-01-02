@@ -95,6 +95,24 @@ class PhysicalScanTest(unittest.TestCase):
             self.assertTrue(check.accepted)
             self.assertEqual(check.checkpoint_id, 'operator-initial')
 
+    def test_panel_state_is_recorded_as_assumed_without_prompt(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            bench = self.make_bench(folder, Controller())
+            bench.panel_mode = True
+            bench.ask = lambda prompt: self.fail('unexpected state prompt')
+            check = bench.capture_initial_state()
+            self.assertTrue(check.accepted)
+            self.assertEqual(check.checkpoint_id, 'panel-assumed-initial')
+
+    def test_panel_turn_prompt_is_short(self):
+        with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
+            bench = self.make_bench(folder, Controller())
+            bench.panel_mode = True
+            prompts = []
+            bench.ask = lambda prompt: prompts.append(prompt) or 'yes'
+            bench.rotate(LogicalMove('D', 1), safe=True)
+            self.assertEqual(prompts, ['Check D?'])
+
     def test_denied_state_checkpoint_is_not_accepted(self):
         with tempfile.TemporaryDirectory() as folder, patch('RPI.scan.physical.CommandTransmitter', return_value=Transmitter()):
             bench = self.make_bench(folder, Controller())

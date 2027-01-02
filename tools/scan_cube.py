@@ -116,6 +116,8 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None, ser
     classification_only = getattr(args, 'classification_only', False)
     if classification_only:
         bench_options['classification_only'] = True
+    if getattr(args, 'panel_mode', False):
+        bench_options['panel_mode'] = True
     if ask is not None:
         bench_options['ask'] = ask
     bench = PhysicalBench(plan, profile, None, None, args.output_dir, **bench_options)
@@ -151,7 +153,9 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None, ser
             if classification_only:
                 result['visibility'] = 'UNVERIFIED_CLASSIFICATION_ONLY'
             result['status_physical'] = 'HARDWARE_PENDING'
-            result['bench_state'] = 'operator accepted restoration; physical validation pending'
+            result['bench_state'] = ('panel operator assumed restoration; physical state unverified'
+                                     if getattr(args, 'panel_mode', False) else
+                                     'operator accepted restoration; physical validation pending')
             result_path = args.output_dir / 'result.json'
             with result_path.open('x') as output:
                 json.dump(result, output, indent=2)

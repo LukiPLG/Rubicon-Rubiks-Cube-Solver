@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from RPI.communication.transmitter import CommandTransmitter, motor_port, open_serial
 from RPI.solver import RubiksSolver
 from tools.scan_cube import run_scan
-from tools.solve import execute_attended, load_scan, describe_move
+from tools.solve import execute_attended, load_scan
 
 FACES = 'URFDLB'
 ANGLES = (90, -90, 180)
@@ -145,7 +145,9 @@ class Panel:
             prompt = 'Image not shown on LCD. ' + prompt
         pages = textwrap.wrap(prompt, width=16, break_long_words=True) or ['CHECK STATE']
         page = 0
-        self.display(pages[page], 'S1 NEXT' if len(pages) > 1 else 'S1 ACCEPT')
+        classification = prompt.startswith('Classification:')
+        self.display(pages[page], 'S1 ACCEPT' if classification or len(pages) == 1 else 'S1 NEXT')
+        last_page_change = time.monotonic()
         # Discard earlier button presses, including the press that initiated the run.
         self.inputs.armed[18] = self.inputs.armed[22] = False
         while True:
@@ -154,10 +156,14 @@ class Panel:
                 print('Mode or safe switch changed; checkpoint rejected.', flush=True)
                 return 'no'
             if 18 in pressed:
-                if page == len(pages) - 1:
+                if classification or page == len(pages) - 1:
                     return 'yes'
                 page += 1
                 self.display(pages[page], 'S1 ACCEPT' if page == len(pages) - 1 else 'S1 NEXT')
+            if classification and len(pages) > 1 and time.monotonic() - last_page_change >= 1.5:
+                page = (page + 1) % len(pages)
+                self.display(pages[page], 'S1 ACCEPT')
+                last_page_change = time.monotonic()
             time.sleep(0.01)
 
     def acknowledge_uncertain(self, trace_path):
@@ -200,7 +206,7 @@ def scan_then_solve(args, panel, output_dir):
     scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=panel.safe(),
         preview=False, verbose=True, profile=Path(args.colors), regions=Path(args.regions),
         centers=Path(args.centers), camera_port=args.camera_port, motor_port=args.motor_port,
-        settle_seconds=args.settle_seconds, classification_only=True)
+        settle_seconds=args.settle_seconds, classification_only=True, panel_mode=True)
 
     def solve_handoff(path, controller, bench):
         scan_hash = file_hash(path)
@@ -214,11 +220,11 @@ def scan_then_solve(args, panel, output_dir):
             raise RuntimeError('restored state not established; review required')
         if file_hash(path) != scan_hash:
             raise ValueError('scan result changed during handoff')
-        if panel.ask(f'Check solution {str(solution) or "already solved"}, cube and clearance. Accept solve?') != 'yes':
+        if panel.ask('Start solve?') != 'yes':
             raise RuntimeError('solve declined; preserve state for review')
         def accept(move, predicted):
             print('Predicted facelets:', predicted.to_facelets(), flush=True)
-            return panel.ask(f'Inspect turn {describe_move(move)} and its layer endpoint.') == 'yes'
+            return panel.ask(f'Check {move}?') == 'yes'
         execute_attended(cube, solution, bench.transmitter, controller, accept, scan_args.safe)
 
     return run_scan(scan_args, plan, ask=panel.ask, after_scan=solve_handoff,
