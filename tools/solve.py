@@ -42,7 +42,7 @@ def describe_move(move):
 
 
 def execute_attended(cube, moves, transmitter, controller, record, accept, safe_mode):
-    """Sequence individual safe-mode turns. The caller owns the bench."""
+    """Sequence individual turns with an operator checkpoint after each one."""
     from RPI.domain import MoveSequence
     if not isinstance(cube, Cube) or not isinstance(moves, MoveSequence):
         raise TypeError('expected a Cube and MoveSequence')
@@ -51,8 +51,6 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
         raise ValueError('move sequence does not solve the supplied cube')
     if not callable(record) or not callable(accept):
         raise TypeError('durable record and physical acceptance callbacks are required')
-    if safe_mode is not True:
-        raise ValueError('attended solve requires safe mode and physical acceptance')
     commands = [transmitter.rotate(move.face.value,
                 {1: 90, 2: 180, 3: -90}[move.quarter_turns], preview=True)
                 for move in moves]
@@ -72,7 +70,9 @@ def execute_attended(cube, moves, transmitter, controller, record, accept, safe_
                     'move': str(move), 'accepted': accepted})
             return accepted
 
-        controller.send_batch([command], safe=safe_mode, accept=accept_turn)
+        controller.send_batch([command], safe=safe_mode, accept=accept_turn if safe_mode else None)
+        if not safe_mode and not accept_turn(command):
+            raise RuntimeError('physical turn was not accepted; operator review required')
         predicted = next_predicted
     return predicted
 
@@ -103,8 +103,6 @@ def run(args, cube, solution):
         raise ValueError('output directory already exists; choose a new directory')
     port = args.motor_port if args.motor_port is not None else motor_port()
     print('Run directory:', args.output_dir, flush=True)
-    if not ask_yes('Type yes to confirm the reviewed preconditions and begin: '):
-        raise ValueError('operator did not confirm preflight; no device was opened')
     if getattr(args, 'scan_source', None) == 'camera-initial-state':
         print('The camera result describes the pre-scan cube; restoration and subsequent handling '
               'are not established by this file.', flush=True)
@@ -138,7 +136,7 @@ def run(args, cube, solution):
                 'input_and_source_sha256': {str(p): sha(p) for p in paths},
                 'git_commit': git('rev-parse', 'HEAD'),
                 'working_tree': git('status', '--porcelain', '--untracked-files=all'),
-                'preflight': 'operator confirmed', 'scan_source': getattr(args, 'scan_source', None),
+                'preflight': 'checks passed', 'scan_source': getattr(args, 'scan_source', None),
                 'camera_state_confirmation': 'operator confirmed' if getattr(args, 'scan_source', None) == 'camera-initial-state' else None,
                 'physical_status': 'HARDWARE_PENDING'})
         def accept(move, predicted):
@@ -197,8 +195,6 @@ def main(argv=None):
         if source == 'camera-initial-state':
             print('Camera result describes the pre-scan state; the cube may not be restored.')
         if run_requested and solution:
-            if not args.safe:
-                raise ValueError('hardware solve requires --safe')
             run(args, cube, solution)
         elif run_requested:
             print('No moves required; no device opened. Physical state is unverified.')

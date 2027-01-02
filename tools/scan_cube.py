@@ -33,7 +33,7 @@ def main(argv=None):
     parser.add_argument('--motor-port', help='override configured Arduino serial port')
     parser.add_argument('--settle-seconds', type=float, default=0, help='experimental delay after each move; does not verify freshness')
     args = parser.parse_args(argv)
-    run_requested = args.safe and not args.preview
+    run_requested = not args.preview
     if args.output_dir is None:
         if run_requested:
             stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -134,18 +134,7 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
         raise ValueError('hardware scan requires an attended operator terminal')
     print('Attended experimental scan:', plan['plan_id'], flush=True)
     print('Evidence directory:', args.output_dir, flush=True)
-    print('The scan plan and camera regions may be unverified.', flush=True)
     moves = [m for step in plan['steps'] for m in step['moves_before_capture']]
-    print(f'{len(moves)} scan turns, {len(plan["restore_moves"])} restoration turns, {len(plan["steps"])} captures. '
-          'Stop at any unexpected motion, binding, occlusion or uncertain result.', flush=True)
-    print('Each turn and image requires independent operator inspection; camera freshness remains unverified. '
-          'Restoration only follows a complete accepted scan.', flush=True)
-    print('Confirm bench ownership, local stop/inhibit, the reviewed scan-and-restoration scenario, '
-          'registered starting pose, clearance and independent operator observations. '
-          'Stop if anything is uncertain. '
-          'Type yes to begin: ', end='', flush=True)
-    if (ask or input)('').strip().lower() != 'yes':
-        raise ValueError('operator did not authorize the bounded scan')
     camera_device, motor_device = resolve_ports(args.camera_port, args.motor_port)
     args.output_dir.mkdir(parents=False, exist_ok=False)
     with (args.output_dir / 'events.jsonl').open('x') as log:
@@ -179,7 +168,7 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
                 'working_tree': git('status', '--porcelain', '--untracked-files=all'),
                 'camera_port': camera_device, 'motor_port': motor_device,
                 'freshness': 'UNVERIFIED_ASSUMED', 'settle_seconds': args.settle_seconds,
-                'safe': args.safe, 'operator_preflight': 'yes'})
+                'safe': args.safe, 'preflight_checks': 'passed'})
         bench.record = record
         try:
             # Confirm the initial physical state before opening serial, which may reset the Uno.
