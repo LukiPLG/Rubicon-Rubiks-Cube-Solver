@@ -84,7 +84,7 @@ def resolve_ports(camera_override=None, motor_override=None):
             motor_override if motor_override is not None else motor_port())
 
 
-def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
+def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None, serial_factory=None):
     # All checks before opening either device. The plan/profile gates must not be
     # satisfied by changing status fields without the corresponding evidence.
     if ask is None and not sys.stdin.isatty():
@@ -113,6 +113,9 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
     if color_names != set(centers.values()):
         raise ValueError('profile colors must match registered center colors')
     bench_options = {'settle_seconds': args.settle_seconds, 'regions': regions, 'verbose': args.verbose}
+    classification_only = getattr(args, 'classification_only', False)
+    if classification_only:
+        bench_options['classification_only'] = True
     if ask is not None:
         bench_options['ask'] = ask
     bench = PhysicalBench(plan, profile, None, None, args.output_dir, **bench_options)
@@ -132,7 +135,7 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
         raise RuntimeError('initial physical state is uncertain; operator review required')
     args.output_dir.mkdir(parents=False, exist_ok=False)
     # open_serial holds the cooperative bench lock throughout both device sessions.
-    with open_serial(motor_device) as controller:
+    with (serial_factory or open_serial)(motor_device) as controller:
         with serial.Serial(camera_device, BAUD_RATE, timeout=15, write_timeout=15, exclusive=True) as camera:
             if wrap_controller is not None:
                 controller = wrap_controller(controller)
@@ -143,7 +146,10 @@ def run_scan(args, plan, *, ask=None, after_scan=None, wrap_controller=None):
             if initial_check.accepted is not True or not initial_check.checkpoint_id:
                 raise RuntimeError('locked initial physical state is uncertain; operator review required')
             result = execute_scan_and_restore(plan, bench, centers, safe=args.safe,
-                                              initial_check=initial_check)
+                                              initial_check=initial_check,
+                                              **({'allow_classification_only': True} if classification_only else {}))
+            if classification_only:
+                result['visibility'] = 'UNVERIFIED_CLASSIFICATION_ONLY'
             result['status_physical'] = 'HARDWARE_PENDING'
             result['bench_state'] = 'operator accepted restoration; physical validation pending'
             result_path = args.output_dir / 'result.json'

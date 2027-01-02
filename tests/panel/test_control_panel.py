@@ -72,6 +72,13 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(sends[0][2])
         self.assertEqual(state[-1], sends[0])
 
+    def test_outdated_scan_script_fails_before_opening_devices(self):
+        def old_run_scan(args, plan, *, ask, after_scan, wrap_controller):
+            raise AssertionError('outdated scanner must not be invoked')
+        with patch.object(panel, 'run_scan', old_run_scan):
+            with self.assertRaisesRegex(RuntimeError, 'Update tools/scan_cube.py'):
+                panel.scan_then_solve(self.args, FakePanel([]), self.root / 'out')
+
     def test_changed_scan_or_rejected_restoration_blocks_motion(self):
         for options in ({'changes': True}, {'denied': True}):
             state = []
@@ -137,6 +144,19 @@ class PanelTest(unittest.TestCase):
         with patch.object(panel.time, 'sleep'):
             self.assertEqual(ui.ask('Check cube before accepting'), 'yes')
         self.assertEqual(screens, [('Check cube', 'S1 NEXT'), ('before accepting', 'S1 ACCEPT')])
+
+    def test_error_message_stays_visible_until_acknowledged(self):
+        class Inputs:
+            armed = {18: True}
+            events = iter([(set(), 0), ({18}, 0), ({18}, 0)])
+            def poll(self): return next(self.events)
+        ui = panel.Panel.__new__(panel.Panel)
+        ui.inputs = Inputs()
+        screens = []
+        ui.display = lambda *args: screens.append(args)
+        with patch.object(panel.time, 'sleep'):
+            ui.show_error('Camera not found')
+        self.assertEqual(screens, [('Camera not found', 'S1 OK'), ('Camera not found', 'S1 OK')])
 
     def test_uncertain_motion_uses_panel_callback_before_port_release(self):
         from unittest.mock import MagicMock
@@ -269,6 +289,8 @@ class PanelTest(unittest.TestCase):
                 return 'L1'
             def display(self, *args):
                 self.screens.append(args)
+            def show_error(self, message):
+                self.screens.append(('ERROR', message))
         args = SimpleNamespace(output_root=self.root)
         with patch.object(panel, 'STATE_DIR', self.root / 'state'), \
              patch.object(panel, 'scan_then_solve', side_effect=RuntimeError('test failure')) as run, \
@@ -277,7 +299,7 @@ class PanelTest(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 panel.run_panel(args, ui)
             self.assertFalse((self.root / 'state/review-required.json').exists())
-            self.assertIn(('OPERATION FAILED', 'See diagnostics'), ui.screens)
+            self.assertIn(('ERROR', 'Error: test failure'), ui.screens)
             self.assertEqual(run.call_count, 2)
 
     def test_safe_off_motor_returns_to_panel(self):

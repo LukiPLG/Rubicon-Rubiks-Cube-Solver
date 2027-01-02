@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -169,6 +170,19 @@ class Panel:
                 return
             time.sleep(0.01)
 
+    def show_error(self, message):
+        pages = textwrap.wrap(str(message) or 'Unknown error', width=16, break_long_words=True)
+        page = 0
+        self.inputs.armed[18] = False
+        while True:
+            self.display(pages[page], 'S1 NEXT' if page < len(pages) - 1 else 'S1 OK')
+            pressed, _ = self.inputs.poll()
+            if 18 in pressed:
+                if page == len(pages) - 1:
+                    return
+                page += 1
+            time.sleep(0.01)
+
     def close(self):
         try:
             self.lcd.clear()
@@ -177,6 +191,10 @@ class Panel:
 
 
 def scan_then_solve(args, panel, output_dir):
+    parameters = inspect.signature(run_scan).parameters
+    if 'serial_factory' not in parameters and not any(
+            item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()):
+        raise RuntimeError('Update tools/scan_cube.py to match control panel')
     plan_path = Path(args.plan)
     plan = json.loads(plan_path.read_text())
     scan_args = SimpleNamespace(plan=plan_path, output_dir=output_dir, safe=panel.safe(),
@@ -291,8 +309,7 @@ def run_panel(args, panel):
                         motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
                 except Exception as exc:
                     print(f'Stopped: {exc}', file=sys.stderr, flush=True)
-                    panel.display('OPERATION FAILED', 'See diagnostics')
-                    time.sleep(1)
+                    panel.show_error(f'Error: {exc}')
                     continue
                 panel.display('OPERATION ENDED', '')
                 summary = 'Operation ended; physical validation pending.'
