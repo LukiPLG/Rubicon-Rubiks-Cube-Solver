@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import textwrap
 import time
 from types import SimpleNamespace
 
@@ -138,10 +139,12 @@ class Panel:
 
     def ask(self, prompt):
         print(prompt, flush=True)
-        lower = prompt.lower()
-        title = ('CHECK IMAGE' if 'image' in lower or 'patches' in lower else
-                 'CHECK TURN' if 'turn' in lower or 'layer' in lower else 'CHECK STATE')
-        self.display(title, 'S1 = ACCEPT')
+        prompt = prompt.replace('Type y only if', 'Accept only if').replace('Type yes only if', 'Accept only if')
+        if 'patches visible' in prompt.lower():
+            prompt = 'Image not shown on LCD. ' + prompt
+        pages = textwrap.wrap(prompt, width=16, break_long_words=True) or ['CHECK STATE']
+        page = 0
+        self.display(pages[page], 'S1 NEXT' if len(pages) > 1 else 'S1 ACCEPT')
         # Discard earlier button presses, including the press that initiated the run.
         self.inputs.armed[18] = self.inputs.armed[22] = False
         while True:
@@ -150,7 +153,20 @@ class Panel:
                 print('Mode or safe switch changed; checkpoint rejected.', flush=True)
                 return 'no'
             if 18 in pressed:
-                return 'yes'
+                if page == len(pages) - 1:
+                    return 'yes'
+                page += 1
+                self.display(pages[page], 'S1 ACCEPT' if page == len(pages) - 1 else 'S1 NEXT')
+            time.sleep(0.01)
+
+    def acknowledge_uncertain(self, trace_path):
+        print(f'Move completion unknown; trace preserved at {trace_path}.', file=sys.stderr, flush=True)
+        self.display('MOTION UNKNOWN', 'S1 CLOSE PORT')
+        self.inputs.armed[18] = False
+        while True:
+            pressed, _ = self.inputs.poll()
+            if 18 in pressed:
+                return
             time.sleep(0.01)
 
     def close(self):
@@ -180,7 +196,7 @@ def scan_then_solve(args, panel, output_dir):
             raise RuntimeError('restored state not established; review required')
         if file_hash(path) != scan_hash:
             raise ValueError('scan result changed during handoff')
-        if panel.ask('Review the displayed solution, current cube and clearance. Accept solve?') != 'yes':
+        if panel.ask(f'Check solution {str(solution) or "already solved"}, cube and clearance. Accept solve?') != 'yes':
             raise RuntimeError('solve declined; preserve state for review')
         def accept(move, predicted):
             print('Predicted facelets:', predicted.to_facelets(), flush=True)
@@ -188,7 +204,8 @@ def scan_then_solve(args, panel, output_dir):
         execute_attended(cube, solution, bench.transmitter, controller, accept, scan_args.safe)
 
     return run_scan(scan_args, plan, ask=panel.ask, after_scan=solve_handoff,
-                    wrap_controller=lambda controller: GuardedController(controller, panel))
+                    wrap_controller=lambda controller: GuardedController(controller, panel),
+                    serial_factory=lambda port: open_serial(port, on_uncertain=panel.acknowledge_uncertain))
 
 
 class GuardedController:
@@ -218,19 +235,18 @@ def motor_test(args, panel, face, angle):
     port = args.motor_port if args.motor_port is not None else motor_port()
     print(f'Single move: face {face}, angle {angle:+d}, motor command {command}. '
           'Confirm bench ownership, local stop, pose and clearance.', flush=True)
-    if panel.ask('Confirm the bounded single-turn preflight and local stop.') != 'yes':
+    if panel.ask(f'Confirm {face} {angle:+d} turn, pose, clearance and local stop.') != 'yes':
         raise RuntimeError('preflight declined')
     if profile.read_bytes() != data:
         raise ValueError('actuator profile changed after planning')
-    with open_serial(port) as controller:
+    with open_serial(port, on_uncertain=panel.acknowledge_uncertain) as controller:
         def accept(_completed):
             answer = panel.ask(f'Inspect face {face} turn {angle:+d} and its layer endpoint.')
             return answer == 'yes'
         safe = panel.safe()
         GuardedController(controller, panel).send_batch([command], safe=safe,
                                                          accept=accept if safe else None)
-        if not safe and not accept(command):
-            raise RuntimeError('physical turn was not accepted; operator review required')
+        return safe
 
 
 def run_panel(args, panel):
@@ -266,10 +282,10 @@ def run_panel(args, panel):
                 else:
                     face_index = (face_index + rotation) % len(FACES)
                 panel.display(f'TEST {FACES[face_index]} {ANGLES[angle_index]:+d}',
-                              'REVIEW REQUIRED' if reported_lock else
+                              'MOTION BLOCKED' if reported_lock else
                               ('ANGLE ' if select_angle else 'FACE ') + ('SAFE' if safe else 'SAFE OFF'))
             elif mode == 'L1':
-                panel.display('SCAN + SOLVE', 'REVIEW REQUIRED' if reported_lock else
+                panel.display('SCAN + SOLVE', 'MOTION BLOCKED' if reported_lock else
                               'S1 start ' + ('SAFE' if safe else 'OFF'))
             if 18 in pressed and mode in ('L1', 'L2') and safe_switch is not None:
                 if marker.exists():
@@ -285,6 +301,8 @@ def run_panel(args, panel):
                 # Persist before starting: interruption cannot silently clear uncertainty.
                 with marker.open('x') as pending:
                     json.dump({'started_at_utc': timestamp(), 'mode': mode, 'safe': safe,
+                               'face': FACES[face_index] if mode == 'L2' else None,
+                               'angle': ANGLES[angle_index] if mode == 'L2' else None,
                                'output_dir': str(output_dir) if output_dir else None,
                                'status': 'IN_PROGRESS'}, pending)
                     pending.flush()
@@ -295,13 +313,20 @@ def run_panel(args, panel):
                         if result != 0:
                             raise RuntimeError(f'scan failed with status {result}')
                     else:
-                        motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
+                        inspected = motor_test(args, panel, FACES[face_index], ANGLES[angle_index])
+                        if not inspected:
+                            panel.display('PULSE COMPLETE', 'MOTION BLOCKED')
+                            print('Pulse completed without a physical acceptance; preserve the marker '
+                                  f'{marker} and resolve the physical state before further motion.',
+                                  file=sys.stderr, flush=True)
+                            time.sleep(1)
+                            continue
                 except Exception as exc:
                     print(f'Stopped: {exc}. Preserve evidence and review before further motion. '
                           f'Panel marker: {marker}', file=sys.stderr, flush=True)
                     continue
                 marker.unlink()
-                panel.display('DONE - INSPECT', 'Physical pending')
+                panel.display('OPERATION ENDED', '')
                 summary = 'Completed with operator acceptance; physical validation pending.'
                 if output_dir is not None:
                     summary += f' Scan artifacts: {output_dir}'

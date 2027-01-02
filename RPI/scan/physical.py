@@ -44,6 +44,8 @@ class PhysicalBench:
             print('Compare the cube and gripper pose with the known initial state.', flush=True)
         prompt = ('Type y only if the required cube and gripper state is known, '
                   'independently checked, and consistent with the expected state: ')
+        if expected is not None:
+            prompt = (f'Checkpoint {checkpoint}. Expected URFDLB {expected.to_facelets()}. ' + prompt)
         try:
             answer = self.ask(prompt).strip().lower()
         except EOFError:
@@ -106,7 +108,9 @@ class PhysicalBench:
             colors = ' '.join(f"{region}={item['color']}"
                               for region, item in observations.items())
             print(f"Step {step:02d}: {colors}", file=sys.stderr, flush=True)
-        prompt = (f'Inspect {path} and its sample regions. Are all required patches visible and usable? '
+        colors = ' '.join(f"{region}={item['color']}" for region, item in observations.items())
+        prompt = (f'Classification: {colors}. Inspect {path} and its sample regions. '
+                  'Are all required patches visible and usable? '
                   'Type y only if verified: ')
         try:
             answer = self.ask(prompt).strip().lower()

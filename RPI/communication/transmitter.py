@@ -117,7 +117,7 @@ class CommandTransmitter:
 
 
 @contextmanager
-def open_serial(port=None, *, confirm=None):
+def open_serial(port=None, *, confirm=None, on_uncertain=None):
     if port is None:
         port = motor_port()
     try:
@@ -147,12 +147,16 @@ def open_serial(port=None, *, confirm=None):
             except MotionUncertain:
                 # Preserve the open port until the operator explicitly releases it;
                 # a lost reply does not establish whether the motor moved.
-                print(f'Move completion is unknown. Trace: {trace_path}. Inspect the robot; press Enter to close the connection.',
-                      file=sys.stderr, flush=True)
-                try:
-                    input()
-                except EOFError:
-                    pass
+                print(f'Move completion is unknown. Trace: {trace_path}. Inspect the robot; '
+                      + ('use the panel to close the connection.' if on_uncertain is not None
+                         else 'press Enter to close the connection.'), file=sys.stderr, flush=True)
+                if on_uncertain is not None:
+                    on_uncertain(trace_path)
+                else:
+                    try:
+                        input()
+                    except EOFError:
+                        pass
                 raise
     finally:
         os.close(fd)

@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from RPI.communication.link import TurnNotAccepted
+from RPI.communication.link import MotionUncertain, TurnNotAccepted
+from RPI.communication import transmitter
 from RPI.domain import Cube, MoveSequence
 from RPI.scan.executor import OperatorStateCheck
 from RPI.scan.facelet_format import facelet_grids
@@ -22,6 +23,8 @@ class FakePanel:
     def ask(self, prompt):
         self.prompts.append(prompt)
         return next(self.answers)
+    def acknowledge_uncertain(self, trace_path):
+        raise AssertionError('unexpected uncertain motion')
 
 
 class PanelTest(unittest.TestCase):
@@ -51,7 +54,7 @@ class PanelTest(unittest.TestCase):
                 state.append(('send', commands, safe))
                 if safe and not accept(commands[0]):
                     raise TurnNotAccepted('rejected', commands, commands[0])
-        def run(args, plan, *, ask, after_scan, wrap_controller):
+        def run(args, plan, *, ask, after_scan, wrap_controller, serial_factory):
             state.append('scan_restored')
             after_scan(scan_path, Link(), Bench())
             return 0
@@ -120,23 +123,71 @@ class PanelTest(unittest.TestCase):
         with patch.object(panel.time, 'sleep'):
             self.assertEqual(ui.ask('Check turn'), 'yes')
 
+    def test_long_checkpoint_displays_all_pages_before_acceptance(self):
+        class Inputs:
+            armed = {18: True, 22: True}
+            events = iter([({18}, 0), ({18}, 0), ({18}, 0)])
+            def poll(self):
+                return next(self.events)
+        ui = panel.Panel.__new__(panel.Panel)
+        ui.inputs = Inputs()
+        ui.controls_unchanged = lambda: True
+        screens = []
+        ui.display = lambda *args: screens.append(args)
+        with patch.object(panel.time, 'sleep'):
+            self.assertEqual(ui.ask('Check cube before accepting'), 'yes')
+        self.assertEqual(screens, [('Check cube', 'S1 NEXT'), ('before accepting', 'S1 ACCEPT')])
+
+    def test_uncertain_motion_uses_panel_callback_before_port_release(self):
+        from unittest.mock import MagicMock
+        import sys
+        device = MagicMock()
+        device.timeout = device.write_timeout = 5
+        device.__enter__.return_value = device
+        link = MagicMock()
+        callbacks = []
+        def acknowledge(path):
+            self.assertTrue(path.exists())
+            device.__exit__.assert_not_called()
+            callbacks.append(path)
+        with patch.object(transmitter, 'BENCH_LOCK', str(self.root / 'bench.lock')), \
+             patch.object(transmitter.Path, 'home', return_value=self.root), \
+             patch.dict(sys.modules, {'serial': SimpleNamespace(Serial=lambda *a, **k: device)}), \
+             patch.object(transmitter, 'ArduinoLink', return_value=link), \
+             patch.object(transmitter.time, 'sleep'):
+            with self.assertRaises(MotionUncertain):
+                with transmitter.open_serial('/fake', on_uncertain=acknowledge):
+                    raise MotionUncertain('unknown', (), (1, 90))
+        self.assertEqual(len(callbacks), 1)
+        device.__exit__.assert_called_once()
+
     def test_motor_preflight_rejection_does_not_open_port(self):
         with patch.object(panel, 'open_serial') as opened:
             with self.assertRaises(RuntimeError):
                 panel.motor_test(self.args, FakePanel(['no']), 'U', 90)
         opened.assert_not_called()
 
-    def test_motor_safe_off_still_requires_post_turn_acceptance(self):
+    def test_motor_safe_off_does_not_prompt_after_turn(self):
         from unittest.mock import MagicMock
-        ui = FakePanel(['yes', 'no'], safe=False)
+        ui = FakePanel(['yes'], safe=False)
         ui.controls_unchanged = lambda: True
         controller = MagicMock()
         with patch.object(panel, 'open_serial') as opened:
             opened.return_value.__enter__.return_value = controller
-            with self.assertRaisesRegex(RuntimeError, 'not accepted'):
-                panel.motor_test(self.args, ui, 'U', 90)
+            self.assertFalse(panel.motor_test(self.args, ui, 'U', 90))
         controller.send_batch.assert_called_once()
         self.assertFalse(controller.send_batch.call_args.kwargs['safe'])
+        self.assertEqual(len(ui.prompts), 1)
+
+    def test_motor_safe_on_asks_for_post_turn_acceptance(self):
+        from unittest.mock import MagicMock
+        ui = FakePanel(['yes', 'yes'], safe=True)
+        ui.controls_unchanged = lambda: True
+        controller = MagicMock()
+        controller.send_batch.side_effect = lambda commands, *, safe, accept: accept(commands[0])
+        with patch.object(panel, 'open_serial') as opened:
+            opened.return_value.__enter__.return_value = controller
+            self.assertTrue(panel.motor_test(self.args, ui, 'U', 90))
         self.assertEqual(len(ui.prompts), 2)
 
     def test_guard_blocks_changed_switch_or_inconsistent_safe_mode(self):
@@ -233,10 +284,39 @@ class PanelTest(unittest.TestCase):
                 panel.run_panel(args, ui)
             marker = self.root / 'state/review-required.json'
             self.assertTrue(marker.exists())
-            self.assertIn(('SCAN + SOLVE', 'REVIEW REQUIRED'), ui.screens)
+            self.assertIn(('SCAN + SOLVE', 'MOTION BLOCKED'), ui.screens)
             with self.assertRaises(KeyboardInterrupt):
                 panel.run_panel(args, FakeUI())
             self.assertEqual(run.call_count, 1)
+
+    def test_uninspected_motor_turn_keeps_marker_and_blocks_next_start(self):
+        class Inputs:
+            def __init__(self):
+                self.events = iter([{18}, {18}])
+            def poll(self):
+                try:
+                    return next(self.events), 0
+                except StopIteration:
+                    raise KeyboardInterrupt
+        class UI:
+            def __init__(self):
+                self.inputs = Inputs()
+                self.screens = []
+            def mode(self): return 'L2'
+            def safe(self): return False
+            def update_safe_selection(self): return 'L2'
+            def display(self, *args): self.screens.append(args)
+        ui = UI()
+        with patch.object(panel, 'STATE_DIR', self.root / 'state'), \
+             patch.object(panel, 'motor_test', return_value=False) as motor, \
+             patch.object(panel.time, 'sleep'):
+            with self.assertRaises(KeyboardInterrupt):
+                panel.run_panel(SimpleNamespace(output_root=self.root), ui)
+        marker = self.root / 'state/review-required.json'
+        self.assertTrue(marker.exists())
+        self.assertEqual(json.loads(marker.read_text())['face'], 'U')
+        self.assertEqual(motor.call_count, 1)
+        self.assertIn(('PULSE COMPLETE', 'MOTION BLOCKED'), ui.screens)
 
 
 if __name__ == '__main__':
